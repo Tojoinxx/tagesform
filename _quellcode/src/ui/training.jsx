@@ -127,7 +127,7 @@ export function SetupCard({ onDone, initial, embedded, fresh }) {
           )}
         </div>
       </Field>
-      <Field group label="Zeit pro Einheit">
+      <Field group label="Zeit pro Einheit" hint="Alles inklusive: Aufwärmen, Pausen, Gerätewechsel. Nach ein paar Trainings rechnet die App mit deinem echten Tempo.">
         <Seg
           value={String(st.minutes)}
           onChange={(v) => set({ minutes: Number(v) })}
@@ -474,7 +474,10 @@ function TodayCard({ setup }) {
             <>
               <span class="small muted">{pick ? 'Gewählt' : away ? '🏖️ Urlaubs-Training – wann es passt' : rec.status === 'free' ? 'Kein fester Gym-Tag – wenn du Zeit hast' : 'Heute dran'}</span>
               <h2>{sess.name}</h2>
-              <p class="muted small">{sess.focus}</p>
+              <p class="muted small">
+                {sess.focus}
+                {sess.estMin ? ` · ca. ${sess.estMin} Min.` : ''}
+              </p>
             </>
           )}
         </div>
@@ -609,7 +612,7 @@ function PlanOverview({ setup, onNew }) {
             <div class="sesscard__txt">
               <b>{sess.name}</b>
               <span class="small muted">
-                {sess.focus} · {sess.items.length} Übungen
+                {sess.focus} · {sess.items.length} Übungen{sess.estMin ? ` · ~${sess.estMin} Min.` : ''}
               </span>
             </div>
             <ChevronRight size={20} class="muted" />

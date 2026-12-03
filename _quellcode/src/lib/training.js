@@ -258,7 +258,7 @@ function templateIds(tpl, setup) {
   return [...new Set(ids)];
 }
 
-const exCount = (setup) => Math.max(4, (setup.minutes <= 45 ? 5 : setup.minutes >= 75 ? 7 : 6) + (goalOf(setup).exDelta || 0));
+const exCount = (setup) => Math.max(4, (setup.minutes <= 45 ? 5 : setup.minutes >= 90 ? 8 : setup.minutes >= 75 ? 7 : 6) + (goalOf(setup).exDelta || 0));
 const beginnerSwap = (id) => (id === 'kniebeuge' ? 'goblet' : id === 'rdl' ? 'hip-thrust' : id === 'klimmzug-assist' ? 'latzug' : id);
 
 /** Übungen einer Tagesform-Einheit + wie viele davon heute drankommen */
@@ -353,6 +353,45 @@ export function workoutLog() {
   _wl = out;
   return out;
 }
+
+/**
+ * Geschätzte Dauer einer Einheit in Minuten – realistisch inkl. Pausen, Aufwärmsätzen und Gerätewechsel:
+ * Satz ≈ Wdh. × 3,5 s (+ 25 s Gewicht stecken/eintragen), einseitige Übungen doppelt, Pause laut Einstellungen
+ * (Supersatz: Pause nur nach dem 2. Teil), Aufwärmsatz ≈ 75 s, Gerätewechsel ≈ 2,5 Min., + 5 Min. Ankommen.
+ * Wird mit deinem persönlichen Tempo (echte Dauer der letzten Trainings) verrechnet.
+ */
+const UNI_RE = /pro Seite|pro Bein|je Seite|pro Arm/i;
+function rawSessionSec(items, fromLog = false) {
+  const pf = prefsOf();
+  let sec = 300;
+  items.forEach((it, i) => {
+    const ex = EXERCISES[it.exId] || {};
+    const sets = fromLog ? (it.sets || []).filter((x) => x.done) : it.sets || [];
+    if (!sets.length) return;
+    const uni = UNI_RE.test(ex.cue || it.cue || '') ? 2 : 1;
+    const reps = (r) => (it.unit === 'Sek.' ? +r || 30 : (+r || (it.target && it.target.reps) || 10) * 3.5);
+    const rest = it.ss && it.ssPos === 1 ? 15 : ex.main || it.main ? pf.restMain : pf.restOther;
+    sets.forEach((x, k) => (sec += reps(x.r) * uni + 25 + (k < sets.length - 1 || i < items.length - 1 ? rest : 0)));
+    const warm = fromLog ? (Array.isArray(it.warm) ? it.warm.filter((x) => x.done).length : 0) : pf.warmup ? (warmupFor(it, i, items) || []).length : 0;
+    sec += warm * 75 + 150;
+  });
+  return sec;
+}
+let _pace = { days: null, f: 1 };
+/** Persönliches Tempo: echte Dauer ÷ Schätzung der letzten Trainings (Median, 0,85–1,4) */
+export function paceFactor() {
+  if (_pace.days === S.days) return _pace.f;
+  const rs = workoutLog()
+    .filter((w) => w.minutes >= 15 && w.minutes < 200 && (w.items || []).length && !w.imported)
+    .slice(0, 8)
+    .map((w) => (w.minutes * 60) / rawSessionSec(w.items, true))
+    .filter((r) => r > 0.5 && r < 2.5)
+    .sort((a, b) => a - b);
+  const f = rs.length >= 2 ? Math.min(1.4, Math.max(0.85, rs[Math.floor(rs.length / 2)])) : 1;
+  _pace = { days: S.days, f };
+  return f;
+}
+export const estSessionMin = (items) => Math.round((rawSessionSec(items) * paceFactor()) / 60);
 
 /** Geschätztes 1-Wiederholungs-Maximum (Epley); bei Körpergewicht zählen die Wiederholungen */
 export const e1rm = (w, r) => (w > 0 ? w * (1 + Math.min(r, 15) / 30) : r);
@@ -962,9 +1001,41 @@ export function buildSession(sessionId, setup = setupOf(), form = getDay(todayKe
   }
   // Supersätze: zwei Nebenübungen für verschiedene Muskeln im Wechsel – spart Zeit, gleicher Effekt
   if (prefsOf().supersets && !tpl.away) pairSupersets(out);
+  // Zeit-Check: Passt die Einheit in deine Trainingszeit? Sonst zuerst Nebenübungen am Ende weglassen
+  // (nie Haupt-, Schwerpunkt- oder Sportübungen), dann Sätze bei Nebenübungen kürzen.
+  const budget = setup.minutes || 60;
+  const fit = auto && !tpl.away && !cb;
+  if (fit) {
+    const dropped = [];
+    let cutSets = 0;
+    // Pro Schwerpunkt-Muskel bleibt die erste Übung sicher drin; eine 2. darf bei Zeitnot raus
+    const firstFocus = (it) => it.focus && out.find((x) => x.focus && priMg(x.exId) === priMg(it.exId)) === it;
+    const protect = (it) => it.main || firstFocus(it) || it.plyo;
+    for (let guard = 0; guard < 24 && estSessionMin(out) > budget + 3; guard++) {
+      const over = estSessionMin(out) - budget;
+      const i = [...out.keys()].reverse().find((k) => !protect(out[k]));
+      const j = [...out.keys()].reverse().find((k) => !out[k].main && !out[k].plyo && !out[k].focus && out[k].sets.length > 2);
+      // Knapp drüber → lieber 1 Satz kürzen als eine ganze Übung streichen
+      if (over <= 6 && j != null) {
+        out[j].sets = out[j].sets.slice(0, -1);
+        cutSets++;
+        continue;
+      }
+      if (i != null && out.length > 4) {
+        dropped.push(out[i].name);
+        out.splice(i, 1);
+        continue;
+      }
+      if (j == null) break;
+      out[j].sets = out[j].sets.slice(0, -1);
+      cutSets++;
+    }
+    if (dropped.length || cutSets)
+      notes.push(`Damit du in ~${budget} Min. fertig bist: ${dropped.length ? dropped.join(', ') + ' heute weggelassen' : ''}${dropped.length && cutSets ? ', ' : ''}${cutSets ? `${cutSets} ${cutSets > 1 ? 'Sätze' : 'Satz'} weniger bei Nebenübungen` : ''}.`);
+  }
   const mode = cb ? 'comeback' : cw.deload ? 'deload' : fm.mode;
   const modeLabel = cb ? comebackText(cb) : cw.deload ? 'Deload-Woche: halbe Sätze, Gewicht fast gleich, viel Reserve' : fm.label || (gameWeek ? 'Spielwoche: 1 Satz weniger pro Übung, Gewichte bleiben – frische Beine fürs Spiel.' : null);
-  return { sessionId, name: tpl.name, focus: tpl.focus, items: out, mode, modeLabel, notes, pains: fm.pains, cycle: cw, comeback: cb ? { gap: cb.gap, step: cb.step, total: cb.total, restartCycle: !!cb.restartCycle, sick: !!cb.sick } : null };
+  return { sessionId, name: tpl.name, focus: tpl.focus, items: out, estMin: estSessionMin(out), mode, modeLabel, notes, pains: fm.pains, cycle: cw, comeback: cb ? { gap: cb.gap, step: cb.step, total: cb.total, restartCycle: !!cb.restartCycle, sick: !!cb.sick } : null };
 }
 
 function pairSupersets(items) {
