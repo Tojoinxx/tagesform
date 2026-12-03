@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'preact/hooks';
 import { useS, S, saveTraining, saveActive, toast, patchDay, openSheet, getDay } from '../lib/store.js';
-import { weekStreak, setSportOff, sportOffOn, sportPlannedOn, EXPERIENCE, setupOf, defaultSetup, recommend, buildSession, weekPlan, dayShort, dayName, SPORTS, sportOf, cycleWeek, weekSetup, gameDayForWeek, sessionOf, rotationOf, usesMyPlan, SPORT_PROFILE, TRAIN_GOALS, EQUIP_CATS, EQUIP_PRESETS, FOCUS, LIMIT_AREAS, splitsFor, recommendSplit, fatigueState, goalOf } from '../lib/training.js';
+import { weekStreak, setSportOff, sportOffOn, sportPlannedOn, EXPERIENCE, setupOf, defaultSetup, recommend, buildSession, weekPlan, dayShort, dayName, SPORTS, sportOf, cycleWeek, weekSetup, gameDayForWeek, sessionOf, rotationOf, usesMyPlan, SPORT_PROFILE, TRAIN_GOALS, EQUIP_CATS, EQUIP_PRESETS, FOCUS, focusIds, LIMIT_AREAS, splitsFor, recommendSplit, fatigueState, goalOf } from '../lib/training.js';
 import { TrainingOptionsCard } from './planeditor.jsx';
 import { BreakCard, SickPanel, CardioPanel, endBreak, breakEmoji } from './breaks.jsx';
 import { weekStart, addDays, isoWeek } from '../lib/util.js';
@@ -43,7 +43,7 @@ export function SetupCard({ onDone, initial, embedded, fresh }) {
     const next = cur.includes(c) ? cur.filter((x) => x !== c) : [...cur, c];
     set({ equip: next.length === EQUIP_CATS.length ? null : next, split: null });
   };
-  const focus = st.focus || [];
+  const focus = focusIds(st);
   const toggleFocus = (id) => {
     if (focus.includes(id)) return set({ focus: focus.filter((x) => x !== id), split: null });
     if (focus.length >= 3) return toast('Höchstens 3 Schwerpunkte – sonst ist es kein Schwerpunkt mehr 😉');
@@ -214,17 +214,26 @@ export function SetupCard({ onDone, initial, embedded, fresh }) {
           })}
         </div>
       </Field>
-      <details class="more" open={focus.length > 0 || limits.length > 0}>
-        <summary>Schwerpunkte & Beschwerden {focus.length + limits.length ? `(${focus.length + limits.length})` : ''}</summary>
-        <Field group label="Schwerpunkt-Muskeln (max. 3)" hint="Bekommen 1 Satz mehr und eine passende Zusatzübung.">
-          <div class="chips chips--wrap">
-            {FOCUS.map((f) => (
-              <Chip small active={focus.includes(f.id)} onClick={() => toggleFocus(f.id)}>
-                {f.label}
-              </Chip>
-            ))}
-          </div>
-        </Field>
+      <Field
+        group
+        label="Welche Muskeln willst du besonders trainieren?"
+        hint={
+          focus.length
+            ? `${FOCUS.filter((f) => focus.includes(f.id)).map((f) => f.label).join(', ')}: kommt in jeder passenden Einheit vor, bekommt 1 Satz mehr und – wenn nötig – eine eigene Zusatzübung. Wird nie wegen Zeitmangel gestrichen.`
+            : 'Optional, bis zu 3. Diese Muskeln trainiert die App öfter und mit mehr Sätzen.'
+        }
+      >
+        <div class="chips chips--wrap">
+          {FOCUS.map((f) => (
+            <Chip small active={focus.includes(f.id)} onClick={() => toggleFocus(f.id)}>
+              {focus.includes(f.id) ? '★ ' : ''}
+              {f.label}
+            </Chip>
+          ))}
+        </div>
+      </Field>
+      <details class="more" open={limits.length > 0}>
+        <summary>Beschwerden {limits.length ? `(${limits.length})` : ''}</summary>
         <Field group label="Dauerhafte Beschwerden" hint="Übungen, die diese Stellen stark belasten, tauscht die App gegen schonende Varianten.">
           <div class="chips chips--wrap">
             {LIMIT_AREAS.map((x) => (

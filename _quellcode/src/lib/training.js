@@ -124,14 +124,17 @@ export const FOCUS = [
   { id: 'brust', label: 'Brust', mg: ['brust'], add: ['butterfly', 'kabel-cross', 'kh-fly'], region: 'upper' },
   { id: 'ruecken', label: 'Rücken', mg: ['ruecken'], add: ['latzug-eng', 'rudern-kh', 'inverted-row'], region: 'upper' },
   { id: 'schulter', label: 'Schultern', mg: ['schulter'], add: ['seitheben-kabel', 'seitheben', 'reverse-fly'], region: 'upper' },
-  { id: 'arme', label: 'Arme', mg: ['bizeps', 'trizeps'], add: ['bizeps-kabel', 'trizeps-ueberkopf', 'hammercurls', 'bench-dips'], region: 'upper' },
+  { id: 'bizeps', label: 'Bizeps', mg: ['bizeps'], add: ['bizeps-kabel', 'hammercurls', 'sz-curl', 'bizeps-maschine', 'konz-curl', 'bizeps-kh'], region: 'upper', arms: true },
+  { id: 'trizeps', label: 'Trizeps', mg: ['trizeps'], add: ['trizeps-ueberkopf', 'trizeps-kabel', 'french-press', 'dips-maschine', 'bench-dips'], region: 'upper', arms: true },
   { id: 'beine', label: 'Beine', mg: ['quad', 'beinbeuger'], add: ['beinstrecker', 'beinbeuger-liegend', 'split-squat'], region: 'lower' },
   { id: 'po', label: 'Po', mg: ['po'], add: ['hip-thrust', 'abduktoren', 'kabel-kickback', 'glute-bridge'], region: 'lower' },
   { id: 'waden', label: 'Waden', mg: ['waden'], add: ['wadenheben', 'wadenheben-sitzend'], region: 'lower' },
   { id: 'bauch', label: 'Bauch', mg: ['rumpf'], add: ['kabelcrunch', 'reverse-crunch', 'seitstuetz'], region: 'any' },
 ];
 export const LIMIT_AREAS = ['Schulter', 'Ellbogen', 'Handgelenk', 'Nacken', 'Rücken unten', 'Hüfte', 'Knie', 'Sprunggelenk'];
-export const focusOf = (setup = setupOf()) => FOCUS.filter((f) => (setup.focus || []).includes(f.id));
+// „Arme“ (alte Pläne) = Bizeps + Trizeps
+export const focusIds = (setup) => (setup.focus || []).flatMap((x) => (x === 'arme' ? ['bizeps', 'trizeps'] : [x]));
+export const focusOf = (setup = setupOf()) => FOCUS.filter((f) => focusIds(setup).includes(f.id));
 export const focusMgs = (setup = setupOf()) => focusOf(setup).flatMap((f) => f.mg);
 export const limitsOf = (setup = setupOf()) => (setup.limits || []).filter((a) => LIMIT_AREAS.includes(a));
 export const priMg = (id) => mgOf(id).split('|')[0].split(',')[0];
@@ -279,12 +282,19 @@ function autoIds(tpl, setup) {
   const region = tpl.legs && !/^(GK|BBP)/.test(tpl.id) ? 'lower' : tpl.legs ? 'mixed' : 'upper';
   const head = ids.slice(0, count);
   const adds = [];
-  for (const f of focusOf(setup)) {
+  const fl = focusOf(setup);
+  for (const f of fl) {
     if (adds.length >= 2) break;
     if (!(f.region === 'any' || f.region === region || region === 'mixed')) continue;
+    const have = head.filter((x) => EXERCISES[x] && f.mg.includes(priMg(x))).length;
     // Einheit hat schon genug für diesen Muskel (z. B. Po-Tag) → keine weitere Übung, nur +1 Satz
-    if (head.filter((x) => EXERCISES[x] && f.mg.includes(priMg(x))).length >= 2) continue;
-    const pick = f.add.find((a) => EXERCISES[a] && !head.includes(a) && !adds.includes(a) && isAvailable(a, setup) && !isExcluded(a));
+    if (have >= 2) continue;
+    // Armtage/Ganzkörper: kleine Muskeln bekommen ihre Übung auch, wenn der Plan sie sonst wegen Zeit streichen würde.
+    // Erst eine Übung aus der Einheit selbst nach vorn holen, sonst eine passende Zusatzübung.
+    const fromTpl = ids.slice(count).find((x) => EXERCISES[x] && f.mg.includes(priMg(x)) && !adds.includes(x));
+    // Schon eine Übung drin? Dann nur bei 1 Schwerpunkt eine zweite dazu (bei mehreren reicht +1 Satz)
+    if (have >= 1 && (fl.length > 1 || f.region !== region)) continue;
+    const pick = fromTpl || f.add.find((a) => EXERCISES[a] && !head.includes(a) && !adds.includes(a) && isAvailable(a, setup) && !isExcluded(a));
     if (pick) adds.push(pick);
   }
   if (adds.length) {
@@ -1300,7 +1310,7 @@ export function recommendSplit(st) {
   return (
     (focus.includes('po') && pick((x) => /^bbp/.test(x.id), 'passt zu deinem Schwerpunkt Po')) ||
     ((focus.includes('po') || focus.includes('beine')) && pick((x) => /^(bbp|ukokuk)/.test(x.id), 'mehr Beintage für deinen Schwerpunkt')) ||
-    (focus.includes('arme') && pick((x) => /arme/.test(x.id), 'eigener Arm-Tag für deinen Schwerpunkt')) ||
+    ((focus.includes('arme') || focus.includes('bizeps') || focus.includes('trizeps')) && pick((x) => /arme/.test(x.id), 'eigener Arm-Tag für deinen Schwerpunkt')) ||
     // 2× Kraft neben ≥ 2 Vereinstrainings: Ganzkörper hätte zwangsläufig Beine vor dem Training → Ober/Unter
     (sportOn && st.perWeek <= 2 && (st.handballDays || []).length >= 2 && pick((x) => /^okuk/.test(x.id), `Beine nur 1×, mit Abstand zu ${sp && sp.id !== 'andere' ? sp.name : 'deinem Sport'} und Spiel – die Beine trainiert der Sport mit`)) ||
     (sportOn && pick((x) => x.sport, `wenig Beintage – passt neben ${sp && sp.id !== 'andere' ? sp.name : 'deinem Sport'}`)) ||

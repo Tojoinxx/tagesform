@@ -2,7 +2,7 @@
 import { useState } from 'preact/hooks';
 import { useS, openSheet, closeSheet, toast } from '../lib/store.js';
 import { Sheet, Chip } from './common.jsx';
-import { cycleReview, applyReview, reviewDue, setupOf, FOCUS, cycleWeek } from '../lib/training.js';
+import { cycleReview, applyReview, reviewDue, setupOf, FOCUS, cycleWeek, focusIds } from '../lib/training.js';
 import { TrendingUp, Minus, Repeat, ChevronRight, ClipboardCheck } from 'lucide-preact';
 
 const kg = (v) => String(Math.round(v * 100) / 100).replace('.', ',');
@@ -32,10 +32,10 @@ export function CycleReviewSheet({ rkey }) {
   const [r] = useState(() => cycleReview());
   const st = setupOf();
   const [on, setOn] = useState(() => Object.fromEntries(r.sug.map((s) => [s.id, s.on])));
-  const [focus, setFocus] = useState(st.focus || []);
+  const [focus, setFocus] = useState(focusIds(st));
   const [minutes, setMinutes] = useState(st.minutes || 60);
   const picked = r.sug.filter((s) => on[s.id]);
-  const focusChanged = JSON.stringify([...focus].sort()) !== JSON.stringify([...(st.focus || [])].sort());
+  const focusChanged = JSON.stringify([...focus].sort()) !== JSON.stringify([...focusIds(st)].sort());
   const changed = picked.length > 0 || focusChanged || minutes !== (st.minutes || 60);
   const done = (apply) => {
     const setup = {};
