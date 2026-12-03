@@ -860,6 +860,7 @@ export function buildSession(sessionId, setup = setupOf(), form = getDay(todayKe
     if (dropped.length) notes.push(`${dropped.map((x) => x.ex.name).join(', ')} heute weggelassen – Sprünge erst wieder, wenn du ganz fit bist.`);
   }
   let focusBonus = 0;
+  const fbUsed = {};
   const out = chosen.map(({ ex: ex0, adaptedFrom }) => {
     const ex = exOf(ex0.id);
     const last = lastFor(ex.id);
@@ -874,8 +875,19 @@ export function buildSession(sessionId, setup = setupOf(), form = getDay(todayKe
       focusBonus++;
     }
     // Feedback der letzten Trainings (Pump, Belastung, Gelenke, Muskelkater): ±Sätze für diesen Muskel
+    let fbPlus = 0;
+    // Mehr-Sätze werden auf die Übungen des Muskels verteilt (je höchstens +1), statt alles auf eine Übung zu packen
     const fbAdj = ex.plyo ? 0 : mgAdjOf(priMg(ex.id), cw);
-    if (fbAdj) sets = Math.max(1, Math.min(6, sets + fbAdj));
+    if (fbAdj > 0) {
+      const u = fbUsed[priMg(ex.id)] || 0;
+      if (u < fbAdj) {
+        sets += 1;
+        fbUsed[priMg(ex.id)] = u + 1;
+        fbPlus = 1;
+      }
+    } else if (fbAdj < 0) sets = Math.max(1, sets + fbAdj);
+    // Mehr als 5 Sätze einer Übung bringen kaum etwas extra – kosten aber viel Zeit
+    sets = Math.min(ex.main || isFocus ? 5 : 4, sets);
     let w = pr.w;
     let reps = pr.reps;
     let note = last && last.imported && !pr.up && !pr.converted ? `Startwert aus ${last.imported}: ${String(pr.w).replace('.', ',')} kg – versuch ${reps} saubere Wdh.` : pr.note;
@@ -968,6 +980,7 @@ export function buildSession(sessionId, setup = setupOf(), form = getDay(todayKe
       main: !!ex.main,
       plyo: !!ex.plyo,
       focus: isFocus,
+      fbPlus,
       repRange: ex.reps,
       inc: ex.inc,
       target: { w, reps, rir },
@@ -1013,8 +1026,16 @@ export function buildSession(sessionId, setup = setupOf(), form = getDay(todayKe
     const protect = (it) => it.main || firstFocus(it) || it.plyo;
     for (let guard = 0; guard < 24 && estSessionMin(out) > budget + 3; guard++) {
       const over = estSessionMin(out) - budget;
+      // Zuerst die Extra-Sätze aus deinem Feedback wieder rausnehmen – bevor eine ganze Übung für einen anderen Muskel fällt
+      const fbI = [...out.keys()].reverse().find((k) => out[k].fbPlus > 0);
+      if (fbI != null) {
+        out[fbI].sets = out[fbI].sets.slice(0, -1);
+        out[fbI].fbPlus = 0;
+        cutSets++;
+        continue;
+      }
       const i = [...out.keys()].reverse().find((k) => !protect(out[k]));
-      const j = [...out.keys()].reverse().find((k) => !out[k].main && !out[k].plyo && !out[k].focus && out[k].sets.length > 2);
+      const j = [...out.keys()].reverse().find((k) => !out[k].plyo && ((!out[k].main && !out[k].focus && out[k].sets.length > 2) || out[k].sets.length > 4));
       // Knapp drüber → lieber 1 Satz kürzen als eine ganze Übung streichen
       if (over <= 6 && j != null) {
         out[j].sets = out[j].sets.slice(0, -1);
@@ -1031,7 +1052,7 @@ export function buildSession(sessionId, setup = setupOf(), form = getDay(todayKe
       cutSets++;
     }
     if (dropped.length || cutSets)
-      notes.push(`Damit du in ~${budget} Min. fertig bist: ${dropped.length ? dropped.join(', ') + ' heute weggelassen' : ''}${dropped.length && cutSets ? ', ' : ''}${cutSets ? `${cutSets} ${cutSets > 1 ? 'Sätze' : 'Satz'} weniger bei Nebenübungen` : ''}.`);
+      notes.push(`Damit du in ~${budget} Min. fertig bist: ${dropped.length ? dropped.join(', ') + ' heute weggelassen' : ''}${dropped.length && cutSets ? ', ' : ''}${cutSets ? `${cutSets} ${cutSets > 1 ? 'Sätze' : 'Satz'} weniger` : ''}.`);
   }
   const mode = cb ? 'comeback' : cw.deload ? 'deload' : fm.mode;
   const modeLabel = cb ? comebackText(cb) : cw.deload ? 'Deload-Woche: halbe Sätze, Gewicht fast gleich, viel Reserve' : fm.label || (gameWeek ? 'Spielwoche: 1 Satz weniger pro Übung, Gewichte bleiben – frische Beine fürs Spiel.' : null);
