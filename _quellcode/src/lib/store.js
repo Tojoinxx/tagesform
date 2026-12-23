@@ -292,7 +292,19 @@ export async function wipeAll({ account = false, onStep } = {}) {
 // ---------- Schreiben ----------
 export const saveProfile = (data) => backend.set('tf_meta/profile', { ...data, updatedAt: Date.now() });
 export const saveAi = (data) => backend.set('tf_meta/ai', { ...data, updatedAt: Date.now() });
-export const saveTraining = (data) => backend.set('tf_meta/training', { ...data, updatedAt: Date.now() });
+// Während der Winterpause liefert setupOf() eine Pausen-Version des Plans (winter: true). Wird die gespeichert,
+// landen Häufigkeit, Aufteilung und Gym-Tage bei der Pause – der Saisonplan darunter bleibt unangetastet.
+const OFF_KEYS = ['perWeek', 'split', 'gymDays', 'planType', 'freqMy'];
+const SEASON_KEYS = ['handballDays', 'gameDay', 'season'];
+function splitWinter(data) {
+  const { winter, ...setup } = data.setup;
+  const base = (S.training && S.training.setup) || {};
+  const offseason = { ...((S.training && S.training.offseason) || {}) };
+  OFF_KEYS.forEach((k) => (offseason[k] = setup[k] ?? null));
+  [...OFF_KEYS, ...SEASON_KEYS].forEach((k) => (k in base ? (setup[k] = base[k]) : delete setup[k]));
+  return { ...data, setup, offseason };
+}
+export const saveTraining = (data) => backend.set('tf_meta/training', { ...(data.setup && data.setup.winter ? splitWinter(data) : data), updatedAt: Date.now() });
 export function saveActive(data) {
   setS({ active: data });
   backend.set('tf_meta/active', { ...data, updatedAt: Date.now() }, false);

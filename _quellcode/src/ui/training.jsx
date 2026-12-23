@@ -2,7 +2,7 @@ import { useState, useEffect } from 'preact/hooks';
 import { useS, S, saveTraining, saveActive, toast, patchDay, openSheet, getDay, ask } from '../lib/store.js';
 import { weekStreak, setSportOff, sportOffOn, sportPlannedOn, EXPERIENCE, setupOf, defaultSetup, recommend, buildSession, weekPlan, dayShort, dayName, SPORTS, sportOf, cycleWeek, weekSetup, gameDayForWeek, sessionOf, rotationOf, usesMyPlan, SPORT_PROFILE, TRAIN_GOALS, EQUIP_CATS, EQUIP_PRESETS, FOCUS, focusIds, LIMIT_AREAS, splitsFor, recommendSplit, fatigueState, goalOf } from '../lib/training.js';
 import { TrainingOptionsCard } from './planeditor.jsx';
-import { BreakCard, SickPanel, CardioPanel, endBreak, breakEmoji } from './breaks.jsx';
+import { BreakCard, WinterNote, SickPanel, CardioPanel, endBreak, breakEmoji } from './breaks.jsx';
 import { weekStart, addDays, isoWeek } from '../lib/util.js';
 import { ReviewCard } from './review.jsx';
 import { SESSIONS, ROTATIONS, EXERCISES, SPLITS } from '../lib/exercises.js';
@@ -138,7 +138,8 @@ export function SetupCard({ onDone, initial, embedded, fresh }) {
           ]}
         />
       </Field>
-      <Field group label="Vereinssport / weitere Sportart" hint="Plan legt keine schweren Beine direkt davor und ergänzt passende Vorbeugeübungen">
+      {st.winter && <WinterNote />}
+      {!st.winter && <Field group label="Vereinssport / weitere Sportart" hint="Plan legt keine schweren Beine direkt davor und ergänzt passende Vorbeugeübungen">
         <div class="chips chips--wrap">
           {SPORTS.map((x) => (
             <Chip small active={st.sport === x.id} onClick={() => set({ sport: x.id, split: null, ...(x.id === 'keiner' ? { handballDays: [], gameDay: null } : {}), ...(x.games ? {} : { gameDay: null }) })}>
@@ -147,8 +148,8 @@ export function SetupCard({ onDone, initial, embedded, fresh }) {
             </Chip>
           ))}
         </div>
-      </Field>
-      {st.sport === 'andere' && (
+      </Field>}
+      {!st.winter && st.sport === 'andere' && (
         <Field label="Welche Sportart?">
           <input class="input" value={st.sportName || ''} placeholder="z. B. Badminton, Klettern" onInput={(e) => set({ sportName: e.currentTarget.value })} />
         </Field>
@@ -162,7 +163,7 @@ export function SetupCard({ onDone, initial, embedded, fresh }) {
           <input type="checkbox" checked={st.sportFocus !== false} onChange={(e) => set({ sportFocus: e.currentTarget.checked })} />
         </label>
       )}
-      {st.sport !== 'keiner' && (
+      {!st.winter && st.sport !== 'keiner' && (
         <Field group label={`${sp.name}-Training an`}>
           <div class="daypick">
             {WEEK.map((d) => (
@@ -173,7 +174,7 @@ export function SetupCard({ onDone, initial, embedded, fresh }) {
           </div>
         </Field>
       )}
-      {st.sport !== 'keiner' && sp.games && (
+      {!st.winter && st.sport !== 'keiner' && sp.games && (
         <Field group label="Saison" hint="In der Saison plant die App um deine Spiele herum (Tag davor frei, Beine mit Abstand, etwas weniger Beinvolumen).">
           <Seg
             value={st.season === 'off' ? 'off' : 'on'}
@@ -695,7 +696,7 @@ export function Training() {
           <section class="card">
             <WeekRhythm setup={setup} />
             <p class="small muted" style={{ marginTop: '10px' }}>
-              {sportOf(setup).id !== 'keiner' ? `Schwere Beine nie am Tag vor ${sportOf(setup).name} oder Spiel. ` : ''}
+              {(setup.handballDays || []).length ? `Schwere Beine nie am Tag vor ${sportOf(setup).name} oder Spiel. ` : ''}
               {setup.cardio ? `Dazu bis ${setup.cardio}× Laufen als Bonus an freien Tagen. ` : ''}Hast du an einem Tag keine Zeit, nimmst du einfach die nächste Einheit – die App merkt sich, wo du stehst.
             </p>
           </section>
