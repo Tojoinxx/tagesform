@@ -3860,3 +3860,5 @@ button.streak { border: 0; font: inherit; font-size: 14px; cursor: pointer; }
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
 }
 .toast:not(.toast--add) { width: max-content; }
+.brkcard { display: flex; flex-direction: column; gap: 10px; }
+.brkrow--tap { width: 100%; text-align: left; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; }

@@ -1,10 +1,10 @@
 import { useState } from 'preact/hooks';
 import { useS, S, saveTraining, toast, closeSheet, openSheet, patchDay, ask } from '../lib/store.js';
-import { breaksList, breakOn, SPORT_PROFILE } from '../lib/training.js';
+import { breaksList, breakOn, SPORT_PROFILE, offseasonOf, seasonSetup, sportOf, splitsFor, recommendSplit, dayShort, isSportEntry } from '../lib/training.js';
 import { SESSIONS } from '../lib/exercises.js';
-import { todayKey, addDays, uid, fmtShortDate } from '../lib/util.js';
+import { todayKey, addDays, uid, fmtShortDate, weekStart, parseKey } from '../lib/util.js';
 import { Sheet, Seg, Field } from './common.jsx';
-import { Thermometer, Palmtree, Trash2, Check, Play } from 'lucide-preact';
+import { Thermometer, Palmtree, Trash2, Check, Play, Snowflake, ChevronRight } from 'lucide-preact';
 
 const EQUIP = [
   { id: 'koerper', label: 'Nichts dabei', hint: 'Körpergewicht – draußen, im Zimmer, Spielplatz' },
@@ -110,6 +110,168 @@ export function BreakSheet({ type: type0 = 'krank', edit }) {
   );
 }
 
+const WEEK = [1, 2, 3, 4, 5, 6, 0];
+const winterSplit = (st) => {
+  const l = splitsFor(st);
+  return (l.find((x) => x.sport) || l[0]).id;
+};
+/** Wochentage, an denen zuletzt Vereinstraining eingetragen war (mind. 3× in 90 Tagen) */
+function usualSportDays() {
+  const n = {};
+  const from = addDays(todayKey(), -90);
+  Object.keys(S.days || {}).forEach((k) => {
+    if (k < from || !((S.days[k] && S.days[k].training) || []).some((t) => isSportEntry(t) && !/spiel/i.test(t.type || ''))) return;
+    const d = parseKey(k).getDay();
+    n[d] = (n[d] || 0) + 1;
+  });
+  return WEEK.filter((d) => n[d] >= 3);
+}
+
+/** Winterpause: Vereinssport ruht bis zu einem Datum, so lange gilt ein eigener Gym-Plan */
+export function WinterSheet() {
+  const t = todayKey();
+  const cur = offseasonOf();
+  const run = cur && cur.back > t ? cur : null;
+  const base = seasonSetup();
+  const sp = sportOf(base);
+  // Pause schon von Hand eingestellt? Dann kennt die App den Saisonplan nicht mehr → einmal abfragen
+  const manual = !run && (!(base.handballDays || []).length || base.season === 'off');
+  const [back, setBack] = useState(run ? run.back : addDays(weekStart(t), 21));
+  const [n, setN] = useState(run ? run.perWeek : manual && base.perWeek >= 3 ? base.perWeek : 4);
+  const [split, setSplit] = useState(run ? run.split : manual && base.planType !== 'eigen' ? base.split : null);
+  const [days, setDays] = useState((run ? run.gymDays : manual ? base.gymDays : null) || []);
+  const [hb, setHb] = useState(() => (base.handballDays || []).length ? base.handballDays : usualSportDays());
+  const [sn, setSn] = useState(2);
+  const list = splitsFor({ ...base, perWeek: n });
+  const sel = list.some((x) => x.id === split) ? split : winterSplit({ ...base, perWeek: n });
+  const flip = (l, set, d) => set(l.includes(d) ? l.filter((x) => x !== d) : [...l, d]);
+  const few = days.length > 0 && days.length < n;
+  const valid = back > t && !few && (!manual || hb.length > 0);
+  const save = () => {
+    const offseason = { from: run ? run.from : t, back, perWeek: n, split: sel, gymDays: days.length ? days : null, planType: 'auto', freqMy: true };
+    const patch = { offseason };
+    if (manual) {
+      const next = { ...base, season: 'on', handballDays: hb, perWeek: sn, gymDays: null };
+      patch.setup = { ...next, split: recommendSplit(next).id };
+    }
+    saveTraining(patch);
+    toast(`Winterpause bis ${fmtShortDate(addDays(back, -1))} – ${n}× Gym pro Woche`);
+    closeSheet();
+  };
+  const end = async () => {
+    if (!(await ask(`${sp.name} und dein Saisonplan gelten dann ab heute wieder.`, { title: 'Winterpause beenden?', ok: 'Beenden' }))) return;
+    saveTraining({ offseason: { ...run, back: t } });
+    toast('Winterpause beendet – dein Saisonplan gilt wieder');
+    closeSheet();
+  };
+  return (
+    <Sheet
+      title="Winterpause"
+      tall
+      footer={
+        <button class="btn btn--primary btn--block btn--lg" disabled={!valid} onClick={save}>
+          <Check size={18} /> {run ? 'Speichern' : 'Winterpause starten'}
+        </button>
+      }
+    >
+      <p class="small muted">Bis dahin plant die App ohne {sp.name} und ohne Spiele. Danach gilt automatisch wieder dein Saisonplan. Gewichte und Verlauf bleiben.</p>
+      <Field label={`${sp.name} startet wieder am`} hint={back > t ? null : 'Bitte ein Datum nach heute wählen.'}>
+        <input class="input" type="date" value={back} min={addDays(t, 1)} onInput={(e) => setBack(e.currentTarget.value || '')} />
+      </Field>
+      <Field group label="Gym pro Woche in der Pause">
+        <Seg value={String(n)} onChange={(v) => setN(Number(v))} options={[2, 3, 4, 5].map((x) => ({ id: String(x), label: x + '×' }))} />
+      </Field>
+      <Field group label="Gym-Tage" hint={few ? `Für ${n} Einheiten brauchst du mindestens ${n} Tage – oder keinen auswählen.` : days.length ? null : 'Nichts gewählt = die App verteilt flexibel, auch aufs Wochenende.'}>
+        <div class="daypick">
+          {WEEK.map((d) => (
+            <button type="button" class={'daypick__d' + (days.includes(d) ? ' daypick__d--on' : '')} onClick={() => flip(days, setDays, d)} aria-pressed={days.includes(d)}>
+              {dayShort(d)}
+            </button>
+          ))}
+        </div>
+      </Field>
+      {manual ? (
+        <section class="card form">
+          <h3>Nach der Pause</h3>
+          <p class="small muted">Dein Plan steht schon auf Pause. Sag mir einmal, wie es in der Saison weitergeht.</p>
+          <Field group label={`${sp.name}-Training an`} hint={hb.length ? null : 'Bitte mindestens einen Tag wählen.'}>
+            <div class="daypick">
+              {WEEK.map((d) => (
+                <button type="button" class={'daypick__d' + (hb.includes(d) ? ' daypick__d--on' : '')} onClick={() => flip(hb, setHb, d)} aria-pressed={hb.includes(d)}>
+                  {dayShort(d)}
+                </button>
+              ))}
+            </div>
+          </Field>
+          <Field group label="Gym pro Woche in der Saison">
+            <Seg value={String(sn)} onChange={(v) => setSn(Number(v))} options={[1, 2, 3, 4].map((x) => ({ id: String(x), label: x + '×' }))} />
+          </Field>
+        </section>
+      ) : (
+        <div class="notice notice--ok small">
+          <span>
+            Danach wieder: <b>{base.perWeek}× Gym</b> und {sp.name} am <b>{WEEK.filter((d) => (base.handballDays || []).includes(d)).map((d) => dayShort(d)).join(', ')}</b>
+          </span>
+        </div>
+      )}
+      <Field group label="Aufteilung">
+        <div class="opts">
+          {list.map((x) => (
+            <button type="button" class={'opt' + (sel === x.id ? ' opt--on' : '')} onClick={() => setSplit(x.id)} aria-pressed={sel === x.id}>
+              <b>{x.name}</b>
+              <span>{x.hint}</span>
+              <span class="opt__sess">{x.rot.map((id) => SESSIONS[id].short).join(' · ')}</span>
+            </button>
+          ))}
+        </div>
+      </Field>
+      {run && (
+        <button class="btn btn--block" onClick={end}>
+          Pause jetzt beenden
+        </button>
+      )}
+    </Sheet>
+  );
+}
+
+/** Hinweis im Plan-Formular, solange die Winterpause läuft */
+export function WinterNote() {
+  const o = offseasonOf();
+  const sp = sportOf(seasonSetup());
+  return (
+    <div class="notice notice--ok small">
+      <span>
+        ❄️ <b>Winterpause:</b> Häufigkeit, Aufteilung und Gym-Tage änderst du hier nur für die Pause. {sp.name} und dein Saisonplan kommen ab {fmtShortDate(o.back)} von selbst zurück.
+      </span>
+    </div>
+  );
+}
+
+function WinterRow() {
+  const t = todayKey();
+  const sp = sportOf(seasonSetup());
+  if (sp.id === 'keiner') return null;
+  const o = offseasonOf();
+  if (o && o.back > t)
+    return (
+      <button class="brkrow brkrow--tap" onClick={() => openSheet('winter')}>
+        <span>
+          ❄️ <b>Winterpause</b> <span class="small muted">{sp.name} wieder ab {fmtShortDate(o.back)}</span>
+          <small class="muted"> · {o.perWeek}× Gym</small>
+        </span>
+        <ChevronRight size={18} class="muted" />
+      </button>
+    );
+  return (
+    <>
+      {o && weekStart(o.back) === weekStart(t) && <p class="small muted">❄️ Winterpause vorbei – dein Saisonplan gilt wieder.</p>}
+      <button class="btn btn--block" onClick={() => openSheet('winter')}>
+        <Snowflake size={17} /> Winterpause bis …
+      </button>
+    </>
+  );
+}
+
 /** Übersicht: Krank melden / Urlaub, laufende & geplante Pausen */
 export function BreakCard() {
   useS();
@@ -125,6 +287,7 @@ export function BreakCard() {
           <Palmtree size={17} /> Urlaub
         </button>
       </div>
+      <WinterRow />
       {list.map((b) => (
         <div class="brkrow">
           <span>

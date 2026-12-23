@@ -26,7 +26,24 @@ export const SPORTS = [
 ];
 
 export const defaultSetup = () => ({ experience: 'fortgeschritten', perWeek: 3, minutes: 60, sport: 'keiner', handballDays: [], gameDay: null, gymDays: null });
-export const setupOf = () => {
+// ---------- Winterpause ----------
+// training.offseason = { from, back, perWeek, split, gymDays, planType, freqMy }: Ab „from“ ruht der Vereinssport,
+// am Tag „back“ geht er wieder los. Der Saisonplan in training.setup bleibt dabei unverändert und gilt danach von selbst.
+export const offseasonOf = () => (S.training && S.training.offseason && S.training.offseason.from && S.training.offseason.back ? S.training.offseason : null);
+/** Pausenplan gilt für ganze Wochen: ab der Startwoche bis vor die Woche, in der es wieder losgeht */
+export const winterOn = (k = todayKey()) => {
+  const o = offseasonOf();
+  return !!o && weekStart(k) >= weekStart(o.from) && weekStart(k) < weekStart(o.back);
+};
+/** Trainings-Einstellungen am Tag k – in der Winterpause mit Pausenplan statt Saisonplan */
+export const setupOf = (k = todayKey()) => {
+  const st = seasonSetup();
+  if (!winterOn(k)) return st;
+  const o = offseasonOf();
+  return { ...st, perWeek: o.perWeek || st.perWeek, split: o.split || null, gymDays: o.gymDays || null, planType: o.planType || 'auto', freqMy: o.freqMy ?? st.freqMy ?? null, handballDays: [], gameDay: null, season: 'off', winter: true };
+};
+/** Der gespeicherte Saisonplan (ohne Winterpause) */
+export const seasonSetup = () => {
   const raw = (S.training && S.training.setup) || {};
   const st = { ...defaultSetup(), ...raw };
   // ältere Pläne: Handball-Tage ohne Sportart
@@ -197,9 +214,10 @@ function gymWeeksBetween(ws0, ws1) {
       if (n) _gwCnt[weekStart(dk)] = (_gwCnt[weekStart(dk)] || 0) + n;
     });
   }
-  const need = Math.max(1, Math.ceil((Number(setupOf().perWeek) || 3) / 2));
+  // Jede Woche an ihrem eigenen Plan messen – sonst springt der Zyklus, wenn die Winterpause beginnt oder endet
+  const need = (w) => Math.max(1, Math.ceil((Number(setupOf(w).perWeek) || 3) / 2));
   let n = 0;
-  for (const w in _gwCnt) if (w >= ws0 && w < ws1 && _gwCnt[w] >= need) n++;
+  for (const w in _gwCnt) if (w >= ws0 && w < ws1 && _gwCnt[w] >= need(w)) n++;
   return n;
 }
 
@@ -1240,14 +1258,17 @@ export const isGame = (setup, d) => setup.gameDay === d;
 
 /** Spieltag dieser Woche: Eintrag für die Woche (Training-Tab) oder der übliche Spieltag in der Saison */
 export function gameDayForWeek(setup, ws) {
+  if (setup.season === 'off') return null; // Pause: auch früher eingetragene Spiele zählen nicht
   const g = S.training && S.training.games;
   if (g && g[ws] !== undefined) return g[ws] === 'none' ? null : Number(g[ws]);
-  if (setup.season === 'off') return null;
   return setup.gameDay ?? null;
 }
 /** Setup mit dem Spieltag der Woche, in der k liegt */
 export const weekSetup = (setup, k = todayKey()) => {
+  // Andere Woche, anderer Plan: Winterpause beginnt oder endet dazwischen
+  if (!!setup.winter !== winterOn(k)) setup = setupOf(k);
   const ws = weekStart(k);
+  const o = offseasonOf();
   const blocked = [];
   const brk = {};
   for (let i = 0; i < 7; i++) {
@@ -1262,7 +1283,11 @@ export const weekSetup = (setup, k = todayKey()) => {
   // Abgesagtes Vereinstraining (einzelne Tage): der Tag zählt dann wie ein freier Tag
   const off = (S.training && S.training.sportOff) || {};
   const offDays = [];
-  for (let i = 0; i < 7; i++) if (off[addDays(ws, i)]) offDays.push(parseKey(addDays(ws, i)).getDay());
+  for (let i = 0; i < 7; i++) {
+    const dk = addDays(ws, i);
+    // In der Woche des Saisonstarts zählt der Verein erst ab dem Starttag
+    if (off[dk] || (o && dk >= o.from && dk < o.back)) offDays.push(parseKey(dk).getDay());
+  }
   const handballDays = offDays.length ? (setup.handballDays || []).filter((d) => !offDays.includes(d)) : setup.handballDays;
   return { ...setup, handballDays, sportOffDays: offDays, gameDay: sportOf(setup).games ? gameDayForWeek(setup, ws) : null, blocked, breakDays: brk };
 };
@@ -1276,7 +1301,7 @@ export function setSportOff(k, on) {
   saveTraining({ sportOff: cur });
 }
 /** Wäre an dem Tag laut Wochenplan Vereinstraining (ohne Absagen)? */
-export const sportPlannedOn = (k, setup = setupOf()) => hasSport(setup) && (setup.handballDays || []).includes(parseKey(k).getDay());
+export const sportPlannedOn = (k, setup = setupOf(k)) => !(offseasonOf() && k >= offseasonOf().from && k < offseasonOf().back) && hasSport(setup) && (setup.handballDays || []).includes(parseKey(k).getDay());
 
 /** Empfohlene Gym-Tage: bewertet alle Kombinationen und nimmt die beste
  *  (keine Beine vor Handball/Spiel, max. 2 Gym-Tage unter der Woche, Wochenende nutzen, Pausen dazwischen) */
@@ -1715,6 +1740,9 @@ export function recoveryMap(now = Date.now()) {
 export function weekStreak(k = todayKey()) {
   const setup = setupOf();
   const goal = Math.max(1, Number(setup.perWeek) || 3);
+  // Ziel der jeweiligen Woche; in der Woche, in der eine Winterpause beginnt, gilt das niedrigere von beiden
+  const o = offseasonOf();
+  const goalIn = (ws) => Math.max(1, Math.min(Number(setupOf(ws).perWeek) || 3, o && weekStart(o.from) === ws ? Number(seasonSetup().perWeek) || 3 : 9));
   const log = workoutLog();
   const count = (ws) => {
     const we = addDays(ws, 6);
@@ -1723,11 +1751,11 @@ export function weekStreak(k = todayKey()) {
   const paused = (ws) => [0, 1, 2, 3, 4, 5, 6].filter((i) => breakOn(addDays(ws, i))).length >= 4;
   const cur = weekStart(k);
   const nowN = count(cur);
-  let n = nowN >= goal ? 1 : 0;
+  let n = nowN >= goalIn(cur) ? 1 : 0;
   let ws = addDays(cur, -7);
   for (let i = 0; i < 104; i++, ws = addDays(ws, -7)) {
     if (paused(ws)) continue;
-    if (count(ws) >= goal) n++;
+    if (count(ws) >= goalIn(ws)) n++;
     else break;
   }
   return { weeks: n, goal, thisWeek: nowN };
