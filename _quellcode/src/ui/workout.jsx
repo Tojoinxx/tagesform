@@ -134,6 +134,11 @@ export function planChanges(w) {
     else if (done > 0 && done < planned && !it.sets.slice(done).some((x) => x.done))
       out.push({ id: 'sets:' + it.exId, kind: 'sets', ex: it.exId, n: done, text: `${it.name}: ${done} statt ${planned} Sätze`, on: false });
   });
+  // Während des Trainings ganz entfernt (und nicht doch wieder dabei)
+  (w.removed || []).forEach((x) => {
+    const back = (w.items || []).some((it) => [it.exId, it.swappedFromId, planOf(it)].includes(x.id));
+    if (plan.includes(x.id) && !back && !out.some((c) => c.id === 'skip:' + x.id)) out.push({ id: 'skip:' + x.id, kind: 'skip', from: x.id, text: `${x.name} weglassen`, on: false });
+  });
   return out;
 }
 
@@ -202,6 +207,8 @@ export function Workout() {
   const [setMenu, setSetMenu] = useState(null); // {i, j} – Menü an der Satznummer
   const [openEx, setOpenEx] = useState({}); // fertige Übungen klappen zu – antippen öffnet sie wieder
   const saveT = useRef();
+  const wRef = useRef();
+  wRef.current = w; // aktueller Stand für „Rückgängig“ im Hinweis
 
   // App frisch geöffnet: laufendes Training kommt evtl. erst kurz nach dem Start aus der Datenbank
   useEffect(() => {
@@ -280,7 +287,7 @@ export function Workout() {
   // Einen bestimmten Satz löschen (auch erledigte)
   const deleteSet = (i, j) => {
     const it = w.items[i];
-    if (it.sets.length <= 1) return toast('Mindestens ein Satz bleibt – sonst die ganze Übung entfernen (⋯ an der Übung)');
+    if (it.sets.length <= 1) return toast('Mindestens ein Satz bleibt – sonst die ganze Übung entfernen (Papierkorb oben an der Übung)');
     persist({ ...w, items: w.items.map((x, a) => (a !== i ? x : { ...x, sets0: x.sets0 ?? x.sets.length, sets: x.sets.filter((_, b) => b !== j) })) }, true);
     setSetMenu(null);
     toast(`Satz ${j + 1} entfernt`);
@@ -419,7 +426,6 @@ export function Workout() {
   const swap = (i, exId) => {
     const old = w.items[i];
     const fresh = itemFor(exId, undefined, dayCtx(old));
-    const before = w;
     const did = old.sets.filter((x) => x.done).length;
     // Ursprüngliche Übung im Plan merken – tauschst du 2× gleich, nimmt die App dein Gerät von selbst
     const planId = old.added ? null : old.planId || (old.adaptedFrom && old.adaptedFrom.pref ? old.adaptedFrom.id : old.exId);
@@ -430,7 +436,49 @@ export function Workout() {
     const next = { ...w, items: w.items.flatMap((x, a) => (a !== i ? [x] : [...keep, { ...fresh, planId, split: did > 0 || undefined, warm: undefined, swappedFrom: x.swappedFrom || x.name, swappedFromId: x.swappedFromId || (x.added ? null : x.exId), added: x.added, ss: old.ss, ssPos: old.ssPos }])) };
     persist(next, true);
     setSwapFor(null);
-    toast(did ? `${fresh.name} – ${did === 1 ? '1 Satz bleibt' : did + ' Sätze bleiben'} gespeichert` : `Getauscht: ${fresh.name}`, 'ok', { label: 'Rückgängig', fn: () => persist({ ...before, rest: next.rest }, true) });
+    toast(did ? `${fresh.name} – ${did === 1 ? '1 Satz bleibt' : did + ' Sätze bleiben'} gespeichert` : `Getauscht: ${fresh.name}`, 'ok', { label: 'Rückgängig', fn: () => {
+      const cur = wRef.current;
+      if (S.active && cur) persist({ ...cur, items: [...cur.items.slice(0, i), old, ...cur.items.slice(i + keep.length + 1)] }, true);
+    } });
+  };
+  const closeMenus = () => (setSwapFor(null), setRirOpen(null), setSetMenu(null), setOpenEx({}));
+  // Übung für heute entfernen – im Plan bleibt sie, nach dem Training fragt die App nach
+  const removeEx = async (i) => {
+    const old = w.items[i];
+    const did = old.sets.filter((x) => x.done).length;
+    if (did && !(await ask(`${did === 1 ? 'Ein abgehakter Satz geht' : did + ' abgehakte Sätze gehen'} dabei verloren.`, { title: `${old.name} entfernen?`, ok: 'Entfernen', cancel: 'Behalten', danger: true }))) return;
+    const base = wRef.current;
+    const plan = planIds(base.sessionId);
+    const pid = old.added ? null : [old.swappedFromId, planOf(old), old.exId].find((x) => x && plan.includes(x));
+    const removed = base.removed || [];
+    const h = document.getElementById('wex-' + i)?.offsetHeight || 0;
+    // Partner im Supersatz läuft als normale Übung weiter
+    const items = base.items.filter((_, a) => a !== i).map((x) => (old.ss && x.ss === old.ss ? { ...x, ss: null, ssPos: null } : x));
+    const last = base.lastEx;
+    persist({ ...base, items, ...(pid ? { removed: [...removed, { id: pid, name: (EXERCISES[pid] || old).name }] } : {}), ...(last != null && last >= i ? { lastEx: last === i ? i - 0.5 : last - 1 } : {}) }, true);
+    closeMenus();
+    slideUp(i, h);
+    toast(`${old.name} für heute entfernt`, 'ok', {
+      label: 'Rückgängig',
+      fn: () => {
+        const cur = wRef.current;
+        if (!S.active || !cur) return;
+        const its = cur.items.map((x) => {
+          const was = old.ss && base.items.find((y) => y.ss === old.ss && y.exId === x.exId);
+          return was ? { ...x, ss: was.ss, ssPos: was.ssPos } : x;
+        });
+        persist({ ...cur, removed, items: [...its.slice(0, i), old, ...its.slice(i)], ...(cur.lastEx != null && cur.lastEx >= i - 0.5 ? { lastEx: Math.ceil(cur.lastEx) + (cur.lastEx % 1 ? 0 : 1) } : {}) }, true);
+        closeMenus();
+      },
+    });
+  };
+  // Die Übungen darunter rutschen weich in die Lücke
+  const slideUp = (i, h) => {
+    if (!h || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    requestAnimationFrame(() => {
+      for (let el = document.getElementById('wex-' + i); el; el = el.nextElementSibling)
+        if (el.animate && !el.classList.contains('restbar-timer')) el.animate([{ transform: `translateY(${Math.min(h, 500)}px)` }, { transform: 'none' }], { duration: 280, easing: 'cubic-bezier(.2,.8,.2,1)' });
+    });
   };
 
   const elapsed = (now - w.startedAt) / 1000;
@@ -563,6 +611,9 @@ export function Workout() {
                 </button>
                 <button class="iconbtn" onClick={() => setSwapFor(swapFor === i ? null : i)} aria-label="Übung tauschen">
                   <Repeat size={18} />
+                </button>
+                <button class="iconbtn" onClick={() => removeEx(i)} aria-label="Übung entfernen">
+                  <Trash2 size={18} />
                 </button>
               </div>
             </div>
