@@ -372,11 +372,16 @@ function rawSessionSec(items, fromLog = false) {
     const reps = (r) => (it.unit === 'Sek.' ? +r || 30 : (+r || (it.target && it.target.reps) || 10) * 3.5);
     const rest = it.ss && it.ssPos === 1 ? 15 : ex.main || it.main ? pf.restMain : pf.restOther;
     sets.forEach((x, k) => (sec += reps(x.r) * uni + 25 + (k < sets.length - 1 || i < items.length - 1 ? rest : 0)));
-    const warm = fromLog ? (Array.isArray(it.warm) ? it.warm.filter((x) => x.done).length : 0) : pf.warmup ? (warmupFor(it, i, items) || []).length : 0;
+    // Ältere Trainings haben die Aufwärmsätze nicht gespeichert → wie im Plan schätzen, sonst wirkt dein Tempo zu langsam
+    const warm = fromLog && it.warmN != null ? it.warmN : pf.warmup ? (warmupFor(fromLog ? logItem(it) : it, i, items) || []).length : 0;
     sec += warm * 75 + 150;
   });
   return sec;
 }
+const logItem = (it) => {
+  const ex = exOf(it.exId) || {};
+  return { exId: it.exId, unit: it.unit, equip: ex.equip, inc: ex.inc, main: ex.main, target: { w: workW((it.sets || []).filter((x) => x.done)) } };
+};
 let _pace = { days: null, f: 1 };
 /** Persönliches Tempo: echte Dauer ÷ Schätzung der letzten Trainings (Median, 0,85–1,4) */
 export function paceFactor() {
@@ -427,6 +432,8 @@ export function exHistory(exId, limit = 40) {
 export function stallInfo(exId) {
   const h = exHistory(exId, 12).filter((x) => !x.light && !x.imported).slice(0, 4);
   if (h.length < 4 || h.slice(0, 3).some((x) => x.reset)) return null;
+  // Du bist selbst schon spürbar leichter geworden → das ist bereits der Neuaufbau, nicht noch mal −10 %
+  if (h.slice(0, 3).some((x, i) => x.topW > 0 && x.topW < h[i + 1].topW * 0.96)) return null;
   if (daysBetween(h[3].date, todayKey()) > 70) return null;
   const prog = (a, b) => b.topW > a.topW || (b.topW === a.topW && b.avgR > a.avgR + 0.01) || b.best > a.best * 1.005;
   if (prog(h[3], h[2]) || prog(h[2], h[1]) || prog(h[1], h[0])) return null;
@@ -559,6 +566,8 @@ export function lastFor(exId, before = null) {
 
 function lastForRaw(exId, before = null) {
   let fallback = null;
+  let own = null; // leichte Einheit, in der du bewusst mehr Gewicht genommen hast als vorgeschlagen
+  const lo = ((exOf(exId) || {}).reps || [0])[0];
   for (const w of workoutLog()) {
     if (before && w.date >= before) continue;
     const it = (w.items || []).find((i) => i.exId === exId);
@@ -567,10 +576,13 @@ function lastForRaw(exId, before = null) {
     // Deload- und „leichte“ Einheiten zählen nicht als Maßstab für die Steigerung
     if (w.deload || w.comeback || w.mode === 'light' || w.mode === 'deload' || w.mode === 'comeback') {
       fallback = fallback || { date: w.date, sets };
+      if (!own && it.tw > 0 && workW(sets) > it.tw && Math.min(...sets.map((x) => x.r)) >= lo) own = { date: w.date, at: w.finishedAt || 0, sets, imported: null, targetRir: it.targetRir ?? null, tw: it.tw };
       continue;
     }
-    return { date: w.date, at: w.finishedAt || 0, sets, imported: w.imported ? w.source || 'Import' : null, targetRir: it.targetRir ?? null };
+    if (own && workW(own.sets) >= workW(sets)) return own;
+    return { date: w.date, at: w.finishedAt || 0, sets, imported: w.imported ? w.source || 'Import' : null, targetRir: it.targetRir ?? null, tw: it.tw ?? null };
   }
+  if (own) return own;
   if (fallback) return fallback;
   // übernommene Startwerte (z. B. aus MCI)
   const b = S.training && S.training.baseline && S.training.baseline[exId];
@@ -602,7 +614,40 @@ export function gridFrom(cfg) {
 /** Verfügbare Gewichte einer Übung oder null (= unbegrenzt, Schrittweite inc) */
 export function weightsOf(id) {
   const o = S.training && S.training.exOpts && S.training.exOpts[id];
-  return o && o.weights ? gridFrom(o.weights) : null;
+  return o && o.weights ? gridFrom(o.weights) : learnedGrid(id);
+}
+/**
+ * Gewichtsstufen aus deinen eigenen Eingaben lernen: Trägst du Gewichte ein, die nicht ins Standardraster passen
+ * (z. B. 52 und 59 kg am Steckgewicht), übernimmt die App deine Schrittweite. Nur wenn alle Werte zusammenpassen.
+ */
+let _lgDays = null;
+let _lg = {};
+function learnedGrid(id) {
+  if (S.days !== _lgDays) {
+    _lgDays = S.days;
+    _lg = {};
+  }
+  if (id in _lg) return _lg[id];
+  _lg[id] = null;
+  const inc = (exOf(id) || {}).inc;
+  if (!(inc > 0)) return null;
+  const used = new Set();
+  let n = 0;
+  for (const w of workoutLog()) {
+    const it = (w.items || []).find((x) => x.exId === id);
+    if (!it) continue;
+    const v = workW((it.sets || []).filter((x) => x.done && x.r > 0));
+    if (v > 0) used.add(r2(v));
+    if (++n >= 12) break;
+  }
+  const L = [...used].sort((a, b) => a - b);
+  const off = (a, m) => Math.abs(a / m - Math.round(a / m)) * m;
+  if (L.length < 2 || !L.some((v) => off(v, inc) > 0.05)) return null;
+  const step = Math.min(...L.slice(1).map((v, i) => r2(v - L[i])));
+  if (step < inc * 0.8 || step > L[0] * 0.35 || L.some((v) => off(v - L[0], step) > 0.05)) return null;
+  const out = [];
+  for (let v = L[0] - Math.floor((L[0] - 0.01) / step) * step; v <= L[L.length - 1] + step * 20; v += step) out.push(r2(v));
+  return (_lg[id] = out);
 }
 /** Gewicht auf ein verfügbares runden: near | down | up */
 export function snapW(id, v, inc, mode = 'near') {
@@ -723,6 +768,39 @@ export function formMode(form) {
   return { mode: 'normal', label: null, pains };
 }
 
+/**
+ * Ziel-Wdh. an die heute geplante Reserve anpassen. Beispiel: letztes Mal 10 Wdh. mit 1 in Reserve, heute sollen 3
+ * übrig bleiben → 11 Wdh. wären gar nicht möglich. Geschafft + Reserve = dein Maximum; davon die heutige Reserve
+ * abziehen und 1 Wdh. Fortschritt draufrechnen. Senkt das Ziel nur, erhöht es nie.
+ */
+export function repsForRir(ex, last, pr, rir) {
+  if (!last || last.forced || last.imported || pr.up || pr.converted || rir == null || ex.unit !== 'Wdh.' || !(ex.inc > 0) || ex.plyo) return null;
+  const w = workW(last.sets);
+  if (!w || pr.w !== w) return null;
+  const top = last.sets.filter((x) => (x.w || 0) === w && x.type !== 'drop');
+  const caps = top.map((x) => (x.rir == null || x.rir === '' ? (last.targetRir == null ? null : x.r + last.targetRir) : Number(x.rir) >= 3 ? null : x.r + Number(x.rir))).filter((x) => x != null);
+  if (!caps.length) return null;
+  const reps = Math.max(ex.reps[0], Math.min(...caps) - rir + 1);
+  return reps < pr.reps ? reps : null;
+}
+
+/** Hast du diese Übung in dieser Einheit zuletzt 2× hintereinander gleich getauscht? Dann ist das dein Gerät. */
+export function prefSwap(sessionId, id) {
+  const since = ((S.training && S.training.prefOff) || {})[id] || '';
+  let to = null;
+  let n = 0;
+  for (const w of workoutLog()) {
+    if (w.sessionId !== sessionId) continue;
+    if (w.date <= since) break;
+    const it = (w.items || []).find((x) => (x.planId || x.exId) === id);
+    if (!it) continue;
+    if (it.exId === id || (to && to !== it.exId)) return null;
+    to = it.exId;
+    if (++n >= 2) break;
+  }
+  return n >= 2 && EXERCISES[to] && isAvailable(to) && !isExcluded(to) ? to : null;
+}
+
 const hits = (ex, areas) => ex.stress.filter((s) => areas.includes(s));
 
 // ---------- Krank & Urlaub ----------
@@ -823,6 +901,12 @@ export function buildSession(sessionId, setup = setupOf(), form = getDay(todayKe
     let ex = EXERCISES[id];
     if (!ex) continue;
     let adaptedFrom = null;
+    // 0) Dein eigener Gerätewechsel der letzten Male
+    const own = tpl.away ? null : prefSwap(sessionId, id);
+    if (own && !ids.includes(own) && !used.has(own)) {
+      adaptedFrom = { id, name: ex.name, why: 'zuletzt 2× von dir getauscht', pref: true };
+      ex = EXERCISES[own];
+    }
     // 1) Ausstattung & ausgeschlossene Übungen: automatisch passenden Ersatz nehmen
     if (!tpl.away && (!isAvailable(ex.id, setup) || isExcluded(ex.id))) {
       const sub = substitute(ex.id, setup, { taken: [...used, ...ids], avoid });
@@ -830,7 +914,7 @@ export function buildSession(sessionId, setup = setupOf(), form = getDay(todayKe
         if (!isExcluded(ex.id)) notes.push(`${ex.name} geht mit deiner Ausstattung nicht – weggelassen`);
         continue;
       }
-      adaptedFrom = { id: ex.id, name: ex.name, why: isExcluded(ex.id) ? 'ausgeschlossen' : 'Ausstattung', quiet: true };
+      adaptedFrom = { id: adaptedFrom ? adaptedFrom.id : ex.id, name: ex.name, why: isExcluded(ex.id) ? 'ausgeschlossen' : 'Ausstattung', quiet: true };
       ex = sub;
     }
     // 2) Schmerzen & Beschwerden: schonende Alternative
@@ -895,7 +979,14 @@ export function buildSession(sessionId, setup = setupOf(), form = getDay(todayKe
     let rir = ex.main ? cw.rir : Math.max(0, cw.rir - 1);
     if (cw.extra && ex.main && setup.experience !== 'anfaenger') sets = Math.min(5, sets + cw.extra);
     // Spielwoche (Saison): Beinvolumen etwas runter, Intensität bleibt – Kraft wird so gut erhalten
-    if (gameWeek && !cw.deload) sets = Math.max(2, sets - 1);
+    if (gameWeek && !cw.deload) sets = Math.min(sets, Math.max(2, sets - 1));
+    const rr = repsForRir(ex, last, pr, rir);
+    if (rr != null) {
+      reps = rr;
+      note = `Heute ${rir} Wdh. Reserve: ${rr} saubere Wdh. mit gleichem Gewicht reichen.`;
+    }
+    // Du hast ein anderes Gewicht genommen als vorgeschlagen → damit wird weitergerechnet
+    if (last && last.tw > 0 && workW(last.sets) !== last.tw && !pr.converted) note = `Zuletzt ${n1x(workW(last.sets))} statt ${n1x(last.tw)} kg – ich rechne mit deinem Gewicht weiter. ${note}`;
     // Übung lange nicht gemacht (z. B. nach Planwechsel) → etwas vorsichtiger
     const exGap = last ? daysBetween(last.date, todayKey()) : 0;
     if (cb) {
@@ -921,7 +1012,8 @@ export function buildSession(sessionId, setup = setupOf(), form = getDay(todayKe
       rir = 4;
       note = 'Deload-Woche: halbe Sätze, Gewicht fast wie gewohnt, aber weit weg vom Limit – so erholst du dich, ohne Kraft zu verlieren.';
     } else if (fm.mode === 'light') {
-      sets = Math.max(2, sets - 1);
+      sets = Math.min(sets, Math.max(2, sets - 1));
+      if (rir != null) rir = Math.min(4, rir + 1);
       if (pr.up && last) {
         w = workW(last.sets);
         reps = ex.reps[0];
@@ -935,7 +1027,7 @@ export function buildSession(sessionId, setup = setupOf(), form = getDay(todayKe
     const soreMapF = soreOf(form);
     const soreLv = soreMapF[priMg(ex.id)] || (soreMapF.nacken === 'stark' && /(^|[|,])nacken/.test(mgOf(ex.id)) ? 'stark' : undefined);
     if (soreLv === 'stark' && !cb && !cw.deload && !tpl.away) {
-      sets = Math.max(2, sets - 1);
+      sets = Math.min(sets, Math.max(2, sets - 1));
       if (w && ex.inc) w = lighter(ex.id, w * 0.95, w, ex.inc);
       note = `Starker Muskelkater (${MUSCLE_LABEL[soreMapF[priMg(ex.id)] ? priMg(ex.id) : 'nacken']}): heute 1 Satz weniger und etwas leichter.`;
     }
@@ -1021,9 +1113,13 @@ export function buildSession(sessionId, setup = setupOf(), form = getDay(todayKe
   if (fit) {
     const dropped = [];
     let cutSets = 0;
+    const full = new Map(out.map((it) => [it, it.sets.length]));
     // Pro Schwerpunkt-Muskel bleibt die erste Übung sicher drin; eine 2. darf bei Zeitnot raus
     const firstFocus = (it) => it.focus && out.find((x) => x.focus && priMg(x.exId) === priMg(it.exId)) === it;
-    const protect = (it) => it.main || firstFocus(it) || it.plyo;
+    // Die wichtigste Vorbeuge-Übung für deinen Sport bleibt am Beintag drin (z. B. Nordics bei Handball)
+    const sprof = tpl.legs ? sportProfile(setup) : null;
+    const prevent = sprof && out.find((x) => sprof.lower.includes(x.exId) && !x.main);
+    const protect = (it) => it.main || firstFocus(it) || it.plyo || it === prevent;
     for (let guard = 0; guard < 24 && estSessionMin(out) > budget + 3; guard++) {
       const over = estSessionMin(out) - budget;
       // Zuerst die Extra-Sätze aus deinem Feedback wieder rausnehmen – bevor eine ganze Übung für einen anderen Muskel fällt
@@ -1034,10 +1130,13 @@ export function buildSession(sessionId, setup = setupOf(), form = getDay(todayKe
         cutSets++;
         continue;
       }
-      const i = [...out.keys()].reverse().find((k) => !protect(out[k]));
-      const j = [...out.keys()].reverse().find((k) => !out[k].plyo && ((!out[k].main && !out[k].focus && out[k].sets.length > 2) || out[k].sets.length > 4));
-      // Knapp drüber → lieber 1 Satz kürzen als eine ganze Übung streichen
-      if (over <= 6 && j != null) {
+      let i = [...out.keys()].reverse().find((k) => !protect(out[k]));
+      if (i == null && prevent && out.filter((x) => x.main).length > 2) i = [...out.keys()].reverse().find((k) => out[k].main && !out[k].focus);
+      // Sätze kürzen: immer dort, wo am meisten über dem Minimum liegt (Haupt- & Schwerpunktübungen mind. 3, sonst 2)
+      const spare = (k) => (out[k].plyo ? 0 : out[k].sets.length - (out[k].main || out[k].focus ? 3 : 2));
+      const j = [...out.keys()].reverse().reduce((b, k) => (spare(k) > 0 && (b == null || spare(k) > spare(b)) ? k : b), null);
+      // Erst Sätze gleichmäßig kürzen, dann erst eine ganze Übung streichen – so bleibt jeder Muskel im Training
+      if (j != null && (over <= 6 || cutSets < 5)) {
         out[j].sets = out[j].sets.slice(0, -1);
         cutSets++;
         continue;
@@ -1051,6 +1150,17 @@ export function buildSession(sessionId, setup = setupOf(), form = getDay(todayKe
       out[j].sets = out[j].sets.slice(0, -1);
       cutSets++;
     }
+    // Durchs Streichen ist wieder Luft? Gekürzte Sätze zurückgeben (Hauptübungen zuerst)
+    for (let guard = 0; guard < 12 && (dropped.length || cutSets); guard++) {
+      const it = out.filter((x) => x.sets.length < full.get(x)).sort((a, b) => (b.main ? 1 : 0) - (a.main ? 1 : 0) || a.sets.length - b.sets.length)[0];
+      if (!it) break;
+      it.sets = [...it.sets, { ...it.sets[0] }];
+      if (estSessionMin(out) > budget + 1) {
+        it.sets = it.sets.slice(0, -1);
+        break;
+      }
+    }
+    cutSets = out.reduce((n, it) => n + Math.max(0, full.get(it) - it.sets.length), 0);
     if (dropped.length || cutSets)
       notes.push(`Damit du in ~${budget} Min. fertig bist: ${dropped.length ? dropped.join(', ') + ' heute weggelassen' : ''}${dropped.length && cutSets ? ', ' : ''}${cutSets ? `${cutSets} ${cutSets > 1 ? 'Sätze' : 'Satz'} weniger` : ''}.`);
   }
@@ -1096,13 +1206,32 @@ export function swapOptions(exId, exclude = [], avoid = []) {
   return ok.map((id) => EXERCISES[id]);
 }
 
-export function itemFor(exId, setup = setupOf()) {
+/**
+ * Übung fürs laufende Training (getauscht oder dazugenommen).
+ * day = { mode, from }: an leichten Tagen, im Deload und beim Wiedereinstieg gilt dieselbe Entlastung wie für die ersetzte Übung.
+ */
+export function itemFor(exId, setup = setupOf(), day = {}) {
   const ex = exOf(exId);
   const last = lastFor(ex.id);
   const pr = progression(ex, last);
   const sets = ex.sets || (ex.main ? Math.min(5, 3 + (goalOf(setup).mainSetsPlus || 0)) : setup.experience === 'anfaenger' ? 2 : 3);
   const cw = cycleWeek();
-  return { exId: ex.id, name: ex.name, equip: ex.equip, unit: ex.unit, cue: ex.cue, main: !!ex.main, repRange: ex.reps, inc: ex.inc, target: { w: pr.w, reps: pr.reps, rir: ex.main ? cw.rir : Math.max(0, cw.rir - 1) }, sets: Array.from({ length: sets }, () => ({ w: pr.w ?? '', r: '', done: false })), last, note: pr.note, adaptedFrom: null };
+  const from = day.from;
+  const rir = from && from.target && from.target.rir != null && !ex.plyo ? from.target.rir : ex.main ? cw.rir : Math.max(0, cw.rir - 1);
+  let { w, reps, note } = pr;
+  const easy = ['light', 'deload', 'comeback'].includes(day.mode);
+  if (easy && w && last && ex.inc) {
+    const base = from && from.last && from.target && from.target.w ? from.target.w / (workW(from.last.sets) || from.target.w) : 0;
+    const f = base >= 0.6 && base < 1 ? base : day.mode === 'deload' ? 0.95 : day.mode === 'comeback' ? 0.8 : 0.9;
+    w = lighter(ex.id, workW(last.sets) * f, workW(last.sets), ex.inc);
+    reps = ex.reps[0];
+    note = 'Heute bewusst leichter – wie beim Rest der Einheit.';
+  } else {
+    const rr = repsForRir(ex, last, pr, rir);
+    if (rr != null) reps = rr;
+  }
+  if (w && ex.inc && weightsOf(ex.id)) w = snapW(ex.id, w, ex.inc);
+  return { exId: ex.id, name: ex.name, equip: ex.equip, unit: ex.unit, cue: ex.cue, main: !!ex.main, repRange: ex.reps, inc: ex.inc, plyo: !!ex.plyo, target: { w, reps, rir: ex.plyo ? null : rir }, sets: Array.from({ length: sets }, () => ({ w: w ?? '', r: '', done: false })), last, note, adaptedFrom: null };
 }
 
 // ---------- Wochenrhythmus ----------

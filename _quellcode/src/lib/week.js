@@ -23,10 +23,12 @@ export function weekStats(startKey, profile = S.profile) {
     const s = daySums(d);
     return { key: k, wd: WD_SHORT[parseKey(k).getDay()], ...s, logged: isLogged(d), future: k > today, form: d && d.form, training: (d && d.training) || [], weight: d && d.weight };
   });
-  const logged = perDay.filter((d) => d.logged);
+  // Der heutige Tag zählt erst, wenn er (fast) vollständig ist – sonst drückt ein halber Tag den Schnitt
+  const openToday = (d) => d.key === today && d.kcal < t.kcal * 0.85 && new Date().getHours() < 21;
+  const logged = perDay.filter((d) => d.logged && !openToday(d));
   const n = logged.length;
   const avg = (f) => (n ? logged.reduce((a, d) => a + f(d), 0) / n : 0);
-  const waterDays = perDay.filter((d) => d.water > 0);
+  const waterDays = perDay.filter((d) => d.water > 0 && !(d.key === today && d.water < t.water * 0.85 && new Date().getHours() < 21));
   const st = {
     n,
     kcal: avg((d) => d.kcal),
@@ -40,6 +42,7 @@ export function weekStats(startKey, profile = S.profile) {
     water: waterDays.length ? waterDays.reduce((a, d) => a + d.water, 0) / waterDays.length : 0,
     waterDays: waterDays.length,
     proteinDays: logged.filter((d) => d.p >= t.p * 0.9).length,
+    past: perDay.filter((d) => d.key < today).length,
     trainings: perDay.reduce((a, d) => a + d.training.length, 0),
     fattyDays: logged.filter((d) => d.kcal && (d.f * 9 * 100) / d.kcal > 40).map((d) => d.wd),
   };
@@ -67,6 +70,10 @@ export function weekAdvice(ws, profile = S.profile) {
   const good = [];
   const tips = [];
   if (st.n < 3) {
+    if (st.past < 7 && st.n >= st.past) {
+      tips.push({ id: 'log', sev: 1, icon: 'pen', title: 'Weiter so', text: 'Bisher ist jeder Tag dieser Woche eingetragen. Ab 3 vollständigen Tagen bekommst du hier Tipps für die nächste Woche.' });
+      return { good, tips, enough: false };
+    }
     tips.push({ id: 'log', sev: 1, icon: 'pen', title: 'Mehr Tage eintragen', text: `Nur ${st.n} ${st.n === 1 ? 'Tag' : 'Tage'} richtig eingetragen – für einen aussagekräftigen Check reichen schon 4 Tage. Auch grob schätzen ist besser als nichts.` });
     return { good, tips, enough: false };
   }

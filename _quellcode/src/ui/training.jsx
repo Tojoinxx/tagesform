@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'preact/hooks';
-import { useS, S, saveTraining, saveActive, toast, patchDay, openSheet, getDay } from '../lib/store.js';
+import { useS, S, saveTraining, saveActive, toast, patchDay, openSheet, getDay, ask } from '../lib/store.js';
 import { weekStreak, setSportOff, sportOffOn, sportPlannedOn, EXPERIENCE, setupOf, defaultSetup, recommend, buildSession, weekPlan, dayShort, dayName, SPORTS, sportOf, cycleWeek, weekSetup, gameDayForWeek, sessionOf, rotationOf, usesMyPlan, SPORT_PROFILE, TRAIN_GOALS, EQUIP_CATS, EQUIP_PRESETS, FOCUS, focusIds, LIMIT_AREAS, splitsFor, recommendSplit, fatigueState, goalOf } from '../lib/training.js';
 import { TrainingOptionsCard } from './planeditor.jsx';
 import { BreakCard, SickPanel, CardioPanel, endBreak, breakEmoji } from './breaks.jsx';
@@ -587,7 +587,7 @@ function TodayCard({ setup }) {
         </div>
       )}
       {away && (
-        <button class="btn--link small" onClick={() => confirm('Urlaub beenden und zum normalen Plan zurück?') && endBreak(rec.brk)}>
+        <button class="btn--link small" onClick={async () => (await ask('Zurück zum normalen Plan?', { title: 'Urlaub beenden?', ok: 'Beenden' })) && endBreak(rec.brk)}>
           Urlaub beenden
         </button>
       )}

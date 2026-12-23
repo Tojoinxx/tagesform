@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { useS, S, saveActive, clearActive, patchDay, toast, getDay, openSheet, closeSheet, saveTraining, loadAllDays } from '../lib/store.js';
+import { useS, S, saveActive, clearActive, patchDay, toast, getDay, openSheet, closeSheet, saveTraining, loadAllDays, ask } from '../lib/store.js';
 import { EXERCISES } from '../lib/exercises.js';
 import { Sheet } from './common.jsx';
 import { ExAnim, ExNote } from './exui.jsx';
@@ -7,7 +7,7 @@ import { guideOf } from '../lib/exguide.js';
 import { swapOptions, itemFor, prefsOf, warmupFor, platesFor, limitsOf, liveAdjust, planIds, repsAt, priMg, MUSCLE_LABEL, applyFeedback, soreOf } from '../lib/training.js';
 import { buildSummary } from './progress.jsx';
 import { uid, n1, num, vibrate, fmtShortDate, todayKey } from '../lib/util.js';
-import { Check, Plus, Info, Repeat, X, Timer, Flag, Trash2, ExternalLink, Search, Flame, Minus } from 'lucide-preact';
+import { Check, Plus, Info, Repeat, X, Timer, ChevronDown, Flag, Trash2, ExternalLink, Search, Flame, Minus } from 'lucide-preact';
 import { nav } from './router.js';
 
 /** Batterie wie bei MCI: 0 = leer (am Limit) … 3+ = voll (viel Reserve) */
@@ -110,15 +110,23 @@ function FbCard({ it, onSet }) {
 
 const TYPE_LABEL = { '': 'normaler Satz', drop: 'Dropsatz', fail: 'bis zum Versagen' };
 
+/** Nur eigene Wechsel merken – nicht die wegen Schmerzen oder Ausstattung */
+const planOf = (it) => {
+  const id = it.planId || (it.adaptedFrom && it.adaptedFrom.pref ? it.adaptedFrom.id : null);
+  return id && id !== it.exId ? id : null;
+};
+
 export function planChanges(w) {
   const out = [];
   const plan = planIds(w.sessionId);
   (w.items || []).forEach((it) => {
     const done = (it.sets || []).filter((x) => x.done).length;
+    if (it.split && !it.swappedFromId) return; // Teil einer mitten in der Übung gewechselten Übung
     if (it.swappedFromId && it.swappedFromId !== it.exId && plan.includes(it.swappedFromId) && done > 0)
-      out.push({ id: 'swap:' + it.swappedFromId, kind: 'swap', from: it.swappedFromId, to: it.exId, text: `${EXERCISES[it.swappedFromId] ? EXERCISES[it.swappedFromId].name : it.swappedFrom} → ${it.name}`, on: true });
+      out.push({ id: 'swap:' + it.swappedFromId, kind: 'swap', from: it.swappedFromId, to: it.exId, text: `${EXERCISES[it.swappedFromId] ? EXERCISES[it.swappedFromId].name : it.swappedFrom} → ${it.name}`, on: !it.split });
     else if (it.added && done > 0 && !plan.includes(it.exId)) out.push({ id: 'add:' + it.exId, kind: 'add', to: it.exId, text: `${it.name} dazu`, on: true });
     else if (!done && !it.added && plan.includes(it.swappedFromId || it.exId)) out.push({ id: 'skip:' + (it.swappedFromId || it.exId), kind: 'skip', from: it.swappedFromId || it.exId, text: `${it.name} weglassen`, on: false });
+    if (it.split) return;
     const planned = it.sets0 != null ? it.sets0 : it.sets.length;
     if (done > 0 && it.sets0 != null && it.sets.length !== it.sets0 && done === it.sets.length)
       out.push({ id: 'sets:' + it.exId, kind: 'sets', ex: it.exId, n: done, text: `${it.name}: ${done} statt ${it.sets0} Sätze`, on: true });
@@ -192,6 +200,7 @@ export function Workout() {
   const [cueFor, setCueFor] = useState(null);
   const [rirOpen, setRirOpen] = useState(null); // {i, j}
   const [setMenu, setSetMenu] = useState(null); // {i, j} – Menü an der Satznummer
+  const [openEx, setOpenEx] = useState({}); // fertige Übungen klappen zu – antippen öffnet sie wieder
   const saveT = useRef();
 
   // App frisch geöffnet: laufendes Training kommt evtl. erst kurz nach dem Start aus der Datenbank
@@ -312,6 +321,7 @@ export function Workout() {
     const next = {
       ...w,
       lastAt: Date.now(),
+      lastEx: i,
       items: w.items.map((x, a) =>
         a !== i ? x : { ...x, sets: x.sets.map((y, b) => (b === j ? { ...y, r, w: wt, done: true } : b > j && !y.done && (y.w === '' || y.w == null || y.w === st.w) ? { ...y, w: wt } : y)) },
       ),
@@ -405,27 +415,37 @@ export function Workout() {
     // kurze Pause nach Aufwärmsätzen (nicht nach dem letzten, wenn danach direkt gearbeitet wird: 60 s)
     if (cur[j].done) setRest({ until: Date.now() + 60 * 1000, total: 60, warm: true }, next);
   };
+  const dayCtx = (from) => ({ mode: w.mode, from });
   const swap = (i, exId) => {
-    const fresh = itemFor(exId);
     const old = w.items[i];
-    fresh.sets = Array.from({ length: Math.max(fresh.sets.length, old.sets.length) }, (_, k) => fresh.sets[k] || { ...fresh.sets[0] });
-    persist({ ...w, items: w.items.map((x, a) => (a !== i ? x : { ...fresh, warm: undefined, swappedFrom: x.swappedFrom || x.name, swappedFromId: x.swappedFromId || (x.added ? null : x.exId), added: x.added, ss: old.ss, ssPos: old.ssPos })) }, true);
+    const fresh = itemFor(exId, undefined, dayCtx(old));
+    const before = w;
+    const did = old.sets.filter((x) => x.done).length;
+    // Ursprüngliche Übung im Plan merken – tauschst du 2× gleich, nimmt die App dein Gerät von selbst
+    const planId = old.added ? null : old.planId || (old.adaptedFrom && old.adaptedFrom.pref ? old.adaptedFrom.id : old.exId);
+    // Satzzahl wie heute geplant; schon erledigte Sätze am alten Gerät bleiben stehen
+    const left = Math.max(1, old.sets.length - did);
+    fresh.sets = Array.from({ length: left }, () => ({ ...fresh.sets[0] }));
+    const keep = did ? [{ ...old, sets: old.sets.filter((x) => x.done), split: true, ss: undefined, ssPos: undefined }] : [];
+    const next = { ...w, items: w.items.flatMap((x, a) => (a !== i ? [x] : [...keep, { ...fresh, planId, split: did > 0 || undefined, warm: undefined, swappedFrom: x.swappedFrom || x.name, swappedFromId: x.swappedFromId || (x.added ? null : x.exId), added: x.added, ss: old.ss, ssPos: old.ssPos }])) };
+    persist(next, true);
     setSwapFor(null);
+    toast(did ? `${fresh.name} – ${did === 1 ? '1 Satz bleibt' : did + ' Sätze bleiben'} gespeichert` : `Getauscht: ${fresh.name}`, 'ok', { label: 'Rückgängig', fn: () => persist({ ...before, rest: next.rest }, true) });
   };
 
   const elapsed = (now - w.startedAt) / 1000;
   const doneSets = w.items.reduce((a, it) => a + it.sets.filter((x) => x.done).length, 0);
   const totalSets = w.items.reduce((a, it) => a + it.sets.length, 0);
 
-  const finish = () => {
+  const finish = async () => {
     if (doneSets === 0) {
-      if (confirm('Noch kein Satz abgehakt. Training verwerfen?')) {
+      if (await ask('Noch kein Satz abgehakt.', { title: 'Training verwerfen?', ok: 'Verwerfen', cancel: 'Weiter trainieren', danger: true })) {
         clearActive();
         nav('/training');
       }
       return;
     }
-    if (doneSets < totalSets && !confirm(`${totalSets - doneSets} Sätze sind noch offen. Trotzdem beenden?`)) return;
+    if (doneSets < totalSets && !(await ask(`${totalSets - doneSets} ${totalSets - doneSets === 1 ? 'Satz ist' : 'Sätze sind'} noch offen. Gespeichert wird, was du abgehakt hast.`, { title: 'Training beenden?', ok: 'Beenden', cancel: 'Weiter trainieren' }))) return;
     clearTimeout(saveT.current);
     // Vergessen zu beenden? Dann zählt die Zeit bis zum letzten abgehakten Satz (+ 3 Min.), höchstens 4 Std.
     const span = elapsed > 3 * 3600 && w.lastAt ? (w.lastAt - w.startedAt) / 1000 + 180 : elapsed;
@@ -442,7 +462,7 @@ export function Workout() {
       comeback: w.comeback || null,
       cycle: w.cycle || null,
       items: w.items
-        .map((it) => ({ exId: it.exId, name: it.name, unit: it.unit, targetRir: it.target ? it.target.rir ?? null : null, ...(it.reset ? { reset: true } : {}), ...(it.fb && it.fb.done && !it.fb.skipped ? { fb: it.fb } : {}), sets: it.sets.filter((x) => x.done).map((x) => ({ w: num(x.w), r: num(x.r), rir: x.rir ?? null, done: true, ...(x.type ? { type: x.type } : {}) })) }))
+        .map((it) => ({ exId: it.exId, name: it.name, unit: it.unit, targetRir: it.target ? it.target.rir ?? null : null, ...(it.target && it.target.w ? { tw: it.target.w } : {}), ...(Array.isArray(it.warm) ? { warmN: it.warm.filter((x) => x.done).length } : {}), ...(planOf(it) ? { planId: planOf(it) } : {}), ...(it.reset ? { reset: true } : {}), ...(it.fb && it.fb.done && !it.fb.skipped ? { fb: it.fb } : {}), sets: it.sets.filter((x) => x.done).map((x) => ({ w: num(x.w), r: num(x.r), rir: x.rir ?? null, done: true, ...(x.type ? { type: x.type } : {}) })) }))
         .filter((it) => it.sets.length),
     };
     // Rekorde & Vergleich vor dem Speichern berechnen (sonst zählt das heutige Training schon mit)
@@ -460,6 +480,19 @@ export function Workout() {
     if (changes.length) openSheet('planchanges', { sessionId: w.sessionId, name: w.name, changes, summary });
     else openSheet('summary', summary);
   };
+
+  // Was kommt nach der Pause? Direkt in der Pausenleiste zeigen
+  const nextUp = (() => {
+    if (!rest || rest.warm) return null;
+    const last = w.lastEx ?? 0;
+    const order = [...w.items.keys()].sort((a, b) => (a < last) - (b < last) || a - b);
+    const i = order.find((k) => w.items[k].sets.some((x) => !x.done));
+    if (i == null) return null;
+    const it = w.items[i];
+    const j = it.sets.findIndex((x) => !x.done);
+    const kg = num(it.sets[j].w) || (it.target && it.target.w) || 0;
+    return `${i === last ? `Satz ${j + 1}` : it.name}: ${repsFor(it, it.sets[j])}${it.unit === 'Sek.' ? ' Sek.' : ''}${kg ? ` × ${n1(kg)} kg` : ''}`;
+  })();
 
   return (
     <div class="page workout">
@@ -486,6 +519,25 @@ export function Workout() {
 
       {w.items.map((it, i) => {
         const allDone = it.sets.every((x) => x.done);
+        const exKey = it.exId + i;
+        if (allDone && !openEx[exKey] && !askFb(it, i) && !(rirOpen && rirOpen.i === i) && !(setMenu && setMenu.i === i) && swapFor !== i) {
+          const top = Math.max(...it.sets.map((x) => num(x.w) || 0));
+          return (
+            <button class="card wexdone" key={exKey + '-zu'} id={'wex-' + i} onClick={() => setOpenEx({ ...openEx, [exKey]: true })} aria-label={`${it.name} fertig – zum Bearbeiten öffnen`}>
+              <span class="wexdone__ok">
+                <Check size={18} strokeWidth={3} />
+              </span>
+              <span class="wexdone__txt">
+                <b>{it.name}</b>
+                <small class="tnum">
+                  {it.sets.map((x) => x.r).join(' / ')} {it.unit}
+                  {top ? ` · ${n1(top)} kg` : ''}
+                </small>
+              </span>
+              <ChevronDown size={18} class="muted" />
+            </button>
+          );
+        }
         return (
           <section class={'card wex' + (allDone ? ' wex--done' : '') + (it.ss ? ' wex--ss' : '')} key={it.exId + i} id={'wex-' + i}>
             {it.ss && (
@@ -514,7 +566,7 @@ export function Workout() {
                 </button>
               </div>
             </div>
-            {it.adaptedFrom && !it.adaptedFrom.quiet && <div class="badge badge--info">Getauscht statt {it.adaptedFrom.name} – wegen {it.adaptedFrom.why}</div>}
+            {it.adaptedFrom && !it.adaptedFrom.quiet && <div class="badge badge--info">{it.adaptedFrom.pref ? `Dein Gerät statt ${it.adaptedFrom.name} – ${it.adaptedFrom.why}` : `Getauscht statt ${it.adaptedFrom.name} – wegen ${it.adaptedFrom.why}`}</div>}
             {it.swappedFrom && <div class="badge badge--info">Statt {it.swappedFrom}</div>}
             {swapFor === i && (
               <div class="swaplist">
@@ -553,11 +605,11 @@ export function Workout() {
                 const pl = it.target && it.target.w ? platesFor(it.target.w) : null;
                 return (
                   <span class="wex__bar">
-                    🏋️ Gewicht = <b>gesamt inkl. 20-kg-Stange</b>
+                    🏋️ Gesamtgewicht <b>inkl. 20-kg-Stange</b>
                     {pl && pl.length ? (
                       <>
                         {' '}
-                        · {String(it.target.w).replace('.', ',')} kg = Stange + je Seite {pl.map((x) => String(x).replace('.', ',')).join(' + ')} kg
+                        · je Seite {pl.map((x) => String(x).replace('.', ',')).join(' + ')} kg
                       </>
                     ) : null}
                   </span>
@@ -573,7 +625,7 @@ export function Workout() {
               )}
               {it.target && it.target.rir != null && it.unit !== 'Sek.' && (
                 <span class="wex__rir">
-                  Ziel {it.target.reps} Wdh. · aufhören, wenn noch <b>{it.target.rir}</b> {it.target.rir === 1 ? 'Wiederholung' : 'Wiederholungen'} gehen würden
+                  Ziel <b>{it.target.reps}</b> Wdh. · <b>{it.target.rir}</b> in Reserve lassen
                 </span>
               )}
               {(() => {
@@ -717,7 +769,7 @@ export function Workout() {
           openSheet('pick', {
             title: 'Übung hinzufügen',
             exclude: w.items.map((x) => x.exId),
-            onPick: (id) => persist({ ...w, items: [...w.items, { ...itemFor(id), added: true }] }, true),
+            onPick: (id) => persist({ ...w, items: [...w.items, { ...itemFor(id, undefined, dayCtx(null)), added: true }] }, true),
           })
         }
       >
@@ -728,8 +780,8 @@ export function Workout() {
       </button>
       <button
         class="btn--link small center danger"
-        onClick={() => {
-          if (confirm('Training wirklich verwerfen? Abgehakte Sätze gehen verloren.')) {
+        onClick={async () => {
+          if (await ask('Abgehakte Sätze gehen verloren.', { title: 'Training verwerfen?', ok: 'Verwerfen', cancel: 'Weiter trainieren', danger: true })) {
             clearActive();
             nav('/training');
           }
@@ -741,7 +793,10 @@ export function Workout() {
       {rest && (
         <div class="restbar-timer" role="timer">
           <div class="restbar-timer__fill" style={{ width: ((rest.until - now) / 1000 / rest.total) * 100 + '%' }} />
-          <span class="restbar-timer__t tnum">Pause {mmss((rest.until - now) / 1000)}</span>
+          <span class="restbar-timer__t tnum">
+            Pause {mmss((rest.until - now) / 1000)}
+            {nextUp && <small>{nextUp}</small>}
+          </span>
           <button class="btn btn--sm btn--ghost" onClick={() => setRest({ ...rest, until: rest.until + 15000, total: rest.total + 15 })}>
             +15 s
           </button>

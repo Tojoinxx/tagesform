@@ -1,5 +1,5 @@
 import { useState } from 'preact/hooks';
-import { useS, saveProfile, saveAi, toast, S } from '../lib/store.js';
+import { useS, saveProfile, saveAi, toast, S, ask } from '../lib/store.js';
 import { ACTIVITY, GOALS, PACES, calcTargets, targetsOf } from '../lib/nutrition.js';
 import { testKey, aiErrText, hasAi } from '../lib/ai.js';
 import { num, n0, n1 } from '../lib/util.js';
@@ -51,7 +51,7 @@ export function ActivityFields({ p, set }) {
         </div>
       </Field>
       <Field group label="Trainingstage pro Woche" hint="Gym, Handball, Laufen – alles zusammen">
-        <div class="chips">
+        <div class="chips chips--fit">
           {[0, 1, 2, 3, 4, 5, 6, 7].map((d) => (
             <Chip active={num(p.trainingDays) === d && p.trainingDays !== undefined && p.trainingDays !== ''} onClick={() => set({ trainingDays: d })}>
               {d}
@@ -219,8 +219,8 @@ export function AiSetup({ compact }) {
       {connected && !compact && (
         <button
           class="btn--link small danger"
-          onClick={() => {
-            if (confirm('KI-Schlüssel entfernen?')) saveAi({ apiKey: null, models: null });
+          onClick={async () => {
+            if (await ask('KI-Schlüssel entfernen?', { ok: 'Entfernen', danger: true })) saveAi({ apiKey: null, models: null });
           }}
         >
           Schlüssel entfernen

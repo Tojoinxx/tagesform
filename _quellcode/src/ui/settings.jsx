@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'preact/hooks';
-import { useS, saveProfile, toast, logout, exportAll, S, deleteFood } from '../lib/store.js';
+import { useS, saveProfile, toast, logout, exportAll, S, deleteFood, ask } from '../lib/store.js';
 import { num, lsGet, lsSet } from '../lib/util.js';
 import { BodyFields, ActivityFields, GoalFields, TargetsCard, PrefsFields, AiSetup } from './profile.jsx';
 import { Seg } from './common.jsx';
@@ -91,7 +91,7 @@ export function Settings({ query }) {
                       </small>
                     </span>
                   </span>
-                  <button class="frow__quick" onClick={() => confirm(`„${f.name}“ löschen?`) && deleteFood(f.id)} aria-label={`${f.name} löschen`}>
+                  <button class="frow__quick" onClick={async () => (await ask(`„${f.name}“ löschen?`, { ok: 'Löschen', danger: true })) && deleteFood(f.id)} aria-label={`${f.name} löschen`}>
                     <Trash2 size={16} />
                   </button>
                 </li>
@@ -154,7 +154,7 @@ export function Settings({ query }) {
             Angemeldet als <b>{s.auth.user && s.auth.user.email}</b> – Daten synchronisieren live zwischen deinen Geräten.
           </p>
         )}
-        <button class="btn" onClick={() => (s.mode === 'local' || confirm('Abmelden?')) && logout()}>
+        <button class="btn" onClick={async () => (s.mode === 'local' || (await ask('Abmelden?', { ok: 'Abmelden' }))) && logout()}>
           <LogOut size={16} /> {s.mode === 'local' ? 'Zur Anmeldung' : 'Abmelden'}
         </button>
       </section>

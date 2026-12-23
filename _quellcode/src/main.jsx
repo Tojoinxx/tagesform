@@ -9,7 +9,7 @@ import { Workout, PlanChangesSheet } from './ui/workout.jsx';
 import { Settings, applyTheme } from './ui/settings.jsx';
 import { Onboarding } from './ui/onboarding.jsx';
 import { Login } from './ui/login.jsx';
-import { Toast } from './ui/common.jsx';
+import { Toast, AskHost } from './ui/common.jsx';
 import { Logo } from './ui/logo.jsx';
 import { AddSheet, AmountSheet, EntrySheet, CustomSheet, PhotoSheet, LabelSheet, BarcodeSheet, VoiceSheet } from './ui/addfood.jsx';
 import { SuggestSheet } from './ui/suggest.jsx';
@@ -147,7 +147,7 @@ function Shell() {
   return (
     <>
       <div class={'tint tint--' + (r.path === '/woche' ? (r.query.tab === 'training' ? 'training' : 'woche') : r.path === '/training' || r.path === '/einheit' || r.path === '/plan' ? 'training' : r.path === '/einstellungen' || r.path === '/workout' ? 'none' : 'heute')} aria-hidden="true" />
-      <main class="main">{page}</main>
+      <main class="main" key={r.path}>{page}</main>
       <LiveBar path={r.path} />
       <nav class="tabbar" aria-label="Navigation">
         {TABS.map(({ path, label, Icon }) => (
@@ -197,6 +197,7 @@ function App() {
   return (
     <>
       {body}
+      <AskHost />
       <Toast />
     </>
   );

@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'preact/hooks';
-import { useS, S, openSheet, closeSheet, saveActive, saveTraining, toast, saveExPic, delExPic } from '../lib/store.js';
+import { useS, S, openSheet, closeSheet, saveActive, saveTraining, toast, saveExPic, delExPic, ask } from '../lib/store.js';
 import { guideOf, imgOf } from '../lib/exguide.js';
 import { EXERCISES, SESSIONS } from '../lib/exercises.js';
 import { buildSession, swapOptions, itemFor, setupOf, planIds, isCustom, mgOf, sessionOf, prefsOf, exOf, sportExtras, sportOf, isAvailable, isExcluded, excludedMap, equipList, equipLabel, defaultReps, MUSCLE_LABEL, soreOf } from '../lib/training.js';
@@ -74,8 +74,8 @@ export function ActiveConflictSheet({ sessionId }) {
       <button
         class="btn--link small center"
         style={{ display: 'block', margin: '14px auto 0', color: '#e5484d' }}
-        onClick={() => {
-          if (!done || confirm(`Laufendes Training verwerfen? ${done} erledigte Sätze gehen verloren.`)) {
+        onClick={async () => {
+          if (!done || (await ask(`${done} erledigte Sätze gehen verloren.`, { title: 'Laufendes Training verwerfen?', ok: 'Verwerfen', danger: true }))) {
             closeSheet();
             startWorkout(sessionId, null, { force: true });
           }
@@ -515,14 +515,16 @@ export function SessionPage({ query }) {
   const swap = (it) =>
     openSheet('pick', {
       title: `${it.name} tauschen`,
-      exclude: ids,
-      suggest: swapOptions(it.adaptedFrom ? it.adaptedFrom.id : it.exId, ids).map((e) => e.id),
+      exclude: it.adaptedFrom && it.adaptedFrom.pref ? [...ids.filter((x) => x !== it.adaptedFrom.id), it.exId] : ids,
+      suggest: [...(it.adaptedFrom && it.adaptedFrom.pref ? [it.adaptedFrom.id] : []), ...swapOptions(it.adaptedFrom ? it.adaptedFrom.id : it.exId, ids).map((e) => e.id)],
       onPick: (id) => {
         const i = idxOf(it);
         const next = ids.slice();
         if (i >= 0) next[i] = id;
         else next.push(id);
         saveIds(next);
+        // Bewusst gewählt → gelerntes Ersatzgerät nicht mehr automatisch einsetzen
+        if (it.adaptedFrom && it.adaptedFrom.pref) saveTraining({ prefOff: { ...((S.training && S.training.prefOff) || {}), [it.adaptedFrom.id]: todayKey() } });
         toast('Im Plan gespeichert');
       },
     });
@@ -655,8 +657,8 @@ export function SessionPage({ query }) {
         {custom && (
           <button
             class="btn--link small"
-            onClick={() => {
-              if (confirm(`${tpl.name} auf den Standard-Plan zurücksetzen?`)) {
+            onClick={async () => {
+              if (await ask(`${tpl.name} auf den Standard-Plan zurücksetzen?`, { ok: 'Zurücksetzen' })) {
                 saveTraining({ custom: { ...((S.training && S.training.custom) || {}), [sessionId]: null } });
                 toast('Zurückgesetzt');
               }

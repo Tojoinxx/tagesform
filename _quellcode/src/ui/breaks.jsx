@@ -1,5 +1,5 @@
 import { useState } from 'preact/hooks';
-import { useS, S, saveTraining, toast, closeSheet, openSheet, patchDay } from '../lib/store.js';
+import { useS, S, saveTraining, toast, closeSheet, openSheet, patchDay, ask } from '../lib/store.js';
 import { breaksList, breakOn, SPORT_PROFILE } from '../lib/training.js';
 import { SESSIONS } from '../lib/exercises.js';
 import { todayKey, addDays, uid, fmtShortDate } from '../lib/util.js';
@@ -131,7 +131,7 @@ export function BreakCard() {
             {breakEmoji(b.type)} <b>{breakLabel(b)}</b> <span class="small muted">{fmtRange(b)}</span>
             {b.type === 'urlaub' && <small class="muted"> · {(EQUIP.find((x) => x.id === b.equip) || EQUIP[0]).label}</small>}
           </span>
-          <button class="iconbtn danger" onClick={() => confirm(`${breakLabel(b)} (${fmtRange(b)}) löschen?`) && deleteBreak(b)} aria-label="Eintrag löschen">
+          <button class="iconbtn danger" onClick={async () => (await ask(`${breakLabel(b)} (${fmtRange(b)}) löschen?`, { ok: 'Löschen', danger: true })) && deleteBreak(b)} aria-label="Eintrag löschen">
             <Trash2 size={16} />
           </button>
         </div>

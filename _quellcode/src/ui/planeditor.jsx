@@ -1,5 +1,5 @@
 import { useState } from 'preact/hooks';
-import { useS, S, saveTraining, toast, closeSheet, openSheet, saveActive } from '../lib/store.js';
+import { useS, S, saveTraining, toast, closeSheet, openSheet, saveActive, ask } from '../lib/store.js';
 import { setupOf, rotationOf, sessionOf, planIds, prefsOf, DEFAULT_PREFS, exOf, lastFor, usesMyPlan, defaultReps, goalOf, excludedMap, splitsFor, substitute, isAvailable, isExcluded, gridFrom, snapW } from '../lib/training.js';
 import { EXERCISES, SESSIONS, SPLITS } from '../lib/exercises.js';
 import { uid, todayKey, num, n1 } from '../lib/util.js';
@@ -67,8 +67,8 @@ export function PlanEditor() {
     [r[i], r[j]] = [r[j], r[i]];
     save({ myRotation: r });
   };
-  const remove = (id) => {
-    if (!confirm(`„${tr.mySessions[id].name}“ löschen?`)) return;
+  const remove = async (id) => {
+    if (!(await ask(`„${tr.mySessions[id].name}“ löschen?`, { ok: 'Löschen', danger: true }))) return;
     const r = rot.filter((x) => x !== id);
     save({ mySessions: { ...tr.mySessions, [id]: null }, myRotation: r, ...(r.length ? {} : { setup: { ...setupOf(), planType: 'auto' } }) });
   };
@@ -192,7 +192,7 @@ export function PlanEditor() {
             <summary>Neu anfangen mit einer Vorlage</summary>
             <div class="opts">
               {templates().filter((t) => t.id !== 'copy').map((t) => (
-                <button class="opt" onClick={() => confirm('Deine eigenen Einheiten werden ersetzt. Fortfahren?') && applyTemplate(t)}>
+                <button class="opt" onClick={async () => (await ask('Deine eigenen Einheiten werden ersetzt.', { title: 'Vorlage übernehmen?', ok: 'Ersetzen' })) && applyTemplate(t)}>
                   <b>{t.name}</b>
                   <span>{t.hint}</span>
                 </button>

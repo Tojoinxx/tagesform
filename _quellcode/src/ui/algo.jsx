@@ -1,4 +1,4 @@
-import { useS, saveTraining, S, toast } from '../lib/store.js';
+import { useS, saveTraining, S, toast, ask } from '../lib/store.js';
 import { CYCLE, cycleWeek, weeklyVolume, MUSCLE_LABEL, setupOf, sportOf, hasSport, SPORT_PROFILE, TRAIN_GOALS, goalOf, focusMgs } from '../lib/training.js';
 import { todayKey, n1 } from '../lib/util.js';
 import { Sheet } from './common.jsx';
@@ -109,8 +109,8 @@ export function AlgoSheet() {
         </p>
         <button
           class="btn--link small"
-          onClick={() => {
-            if (confirm('Zyklus ab dieser Woche neu bei Woche 1 starten? (z. B. nach Urlaub oder Krankheit)')) {
+          onClick={async () => {
+            if (await ask('Sinnvoll z. B. nach Urlaub oder Krankheit. Ab dieser Woche zählt wieder Woche 1.', { title: 'Zyklus neu starten?', ok: 'Neu starten' })) {
               saveTraining({ setup: { ...setup, cycleStart: todayKey() } });
               toast('Zyklus neu gestartet');
             }
