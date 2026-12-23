@@ -16,6 +16,7 @@ export let S = {
   checks: {},
   toast: null,
   sheet: null,
+  ask: null,
 };
 
 export function setS(patch) {
@@ -44,8 +45,48 @@ export function toast(text, kind = 'ok', action = null, sub = null) {
   setS({ toast: { text, kind, id: Date.now(), action, sub } });
   toastTimer = setTimeout(() => setS({ toast: null }), kind === 'add' ? 4000 : action ? 5000 : kind === 'error' ? 4200 : 2400);
 }
-export const openSheet = (name, props = {}) => setS({ sheet: { name, props, id: Date.now() } });
-export const closeSheet = () => setS({ sheet: null });
+export const openSheet = (name, props = {}) => setS({ sheet: { name, props, id: Date.now(), swap: !!S.sheet } });
+export const closeSheet = () => {
+  if (S.sheet) ghostOut();
+  setS({ sheet: null });
+};
+
+/** Fenster sanft nach unten ausblenden: eine Kopie gleitet raus, das echte Fenster ist sofort weg (nichts muss warten) */
+function ghostOut() {
+  try {
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const el = document.querySelector('.sheet-wrap');
+    if (!el || el.dataset.closing) return;
+    const g = el.cloneNode(true);
+    g.querySelectorAll('video, iframe, audio').forEach((x) => x.remove());
+    g.querySelectorAll('[id]').forEach((x) => x.removeAttribute('id'));
+    g.classList.add('sheet-wrap--out');
+    g.setAttribute('aria-hidden', 'true');
+    g.inert = true;
+    const top = (el.querySelector('.sheet__body') || {}).scrollTop || 0;
+    document.body.appendChild(g);
+    const b = g.querySelector('.sheet__body');
+    if (b) b.scrollTop = top;
+    setTimeout(() => g.remove(), 260);
+  } catch (e) {}
+}
+
+// ---------- Nachfragen im App-Design (statt Browser-Fenster) ----------
+let askDone = null;
+/** ask('Löschen?', { ok: 'Löschen', danger: true }) → Promise<boolean> */
+export function ask(text, opts = {}) {
+  if (askDone) askDone(false);
+  return new Promise((res) => {
+    askDone = res;
+    setS({ ask: { text, ...opts, id: Date.now() } });
+  });
+}
+export function answerAsk(v) {
+  const f = askDone;
+  askDone = null;
+  setS({ ask: null });
+  if (f) f(v);
+}
 
 // ---------- Backends ----------
 let backend = null;

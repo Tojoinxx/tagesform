@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { S, useS, closeSheet, setS } from '../lib/store.js';
+import { S, useS, closeSheet, setS, answerAsk } from '../lib/store.js';
 import { X, Minus, Plus, ChevronLeft } from 'lucide-preact';
 import { n0, num } from '../lib/util.js';
 
@@ -15,10 +15,38 @@ export function Sheet({ title, onClose = closeSheet, onBack, children, footer, t
       window.removeEventListener('keydown', onKey);
     };
   }, []);
+  // Am Kopf nach unten ziehen schließt das Fenster (wie bei iPhone-Apps)
+  const drag = useRef(null);
+  const move = (y) => {
+    ref.current.style.transform = y ? `translateY(${y}px)` : '';
+    ref.current.parentElement.style.setProperty('--dim', String(Math.max(0, 1 - y / 500)));
+  };
+  const onDown = (e) => {
+    if (e.target.closest('button') || (e.pointerType === 'mouse' && e.button)) return;
+    drag.current = { y0: e.clientY, t0: e.timeStamp, y: 0 };
+    e.currentTarget.setPointerCapture(e.pointerId);
+    ref.current.style.transition = 'none';
+  };
+  const onMove = (e) => {
+    if (!drag.current) return;
+    const d = e.clientY - drag.current.y0;
+    drag.current.y = d > 0 ? d : d / 6; // nach oben nur leicht federn
+    move(drag.current.y);
+  };
+  const onUp = (e) => {
+    const d = drag.current;
+    if (!d) return;
+    drag.current = null;
+    const v = d.y / Math.max(1, e.timeStamp - d.t0); // px pro ms
+    ref.current.style.transition = '';
+    if (e.type === 'pointerup' && (d.y > 120 || (d.y > 30 && v > 0.5))) return onClose();
+    move(0);
+  };
+  const [swap] = useState(() => !!(S.sheet && S.sheet.swap));
   return (
-    <div class="sheet-wrap" onClick={(e) => e.target === e.currentTarget && onClose()}>
+    <div class={'sheet-wrap' + (swap ? ' sheet-wrap--swap' : '')} onClick={(e) => e.target === e.currentTarget && onClose()}>
       <div class={'sheet' + (tall ? ' sheet--tall' : '')} ref={ref} role="dialog" aria-modal="true" aria-label={title}>
-        <div class="sheet__head">
+        <div class="sheet__head" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}>
           <div class="sheet__grab" />
           {onBack ? (
             <button class="iconbtn" onClick={onBack} aria-label="Zurück">
@@ -92,8 +120,10 @@ export function Chip({ active, onClick, children, small }) {
 }
 
 export function Seg({ options, value, onChange }) {
+  const at = options.findIndex((o) => o.id === value);
   return (
-    <div class="seg" role="radiogroup">
+    <div class="seg" role="radiogroup" style={{ '--n': options.length, '--i': Math.max(0, at) }}>
+      {at >= 0 && <span class="seg__thumb" aria-hidden="true" />}
       {options.map((o) => (
         <button type="button" role="radio" aria-checked={value === o.id} class={'seg__opt' + (value === o.id ? ' seg__opt--on' : '')} onClick={() => onChange(o.id)}>
           {o.label}
@@ -196,6 +226,43 @@ export function Toast() {
           {s.toast.action.label}
         </button>
       )}
+    </div>
+  );
+}
+
+/** Nachfrage im App-Design – liegt über allem, auch über offenen Fenstern */
+export function AskHost() {
+  const s = useS();
+  const a = s.ask;
+  const ok = useRef();
+  useEffect(() => {
+    if (!a) return;
+    const back = document.activeElement;
+    ok.current && ok.current.focus({ preventScroll: true });
+    const onKey = (e) => {
+      if (e.key !== 'Escape') return;
+      e.stopImmediatePropagation();
+      answerAsk(false);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      back && back.focus && back.focus({ preventScroll: true });
+    };
+  }, [a && a.id]);
+  if (!a) return null;
+  return (
+    <div class="ask-wrap" onClick={(e) => e.target === e.currentTarget && answerAsk(false)}>
+      <div class="ask" role="alertdialog" aria-modal="true" aria-label={a.title || a.text}>
+        <h2>{a.title || a.text}</h2>
+        {a.title && <p class="muted">{a.text}</p>}
+        <button ref={ok} class={'btn btn--block btn--lg ' + (a.danger ? 'btn--danger' : 'btn--primary')} onClick={() => answerAsk(true)}>
+          {a.ok || 'OK'}
+        </button>
+        <button class="btn btn--block" onClick={() => answerAsk(false)}>
+          {a.cancel || 'Abbrechen'}
+        </button>
+      </div>
     </div>
   );
 }

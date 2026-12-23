@@ -1,6 +1,6 @@
 // Abgeschlossene Trainings nachträglich bearbeiten: Gewichte, Wdh., RIR, Sätze, Übungen, Dauer
 import { useState } from 'preact/hooks';
-import { useS, S, getDay, patchDay, toast, openSheet, closeSheet, saveTraining, saveActive } from '../lib/store.js';
+import { useS, S, getDay, patchDay, toast, openSheet, closeSheet, saveTraining, saveActive, ask } from '../lib/store.js';
 import { Sheet } from './common.jsx';
 import { workoutLog, exOf } from '../lib/training.js';
 import { NumInput } from './common.jsx';
@@ -65,8 +65,8 @@ export function WorkoutEditSheet({ dayKey, id, draft: start }) {
     closeSheet();
     toast('Training aktualisiert ✓');
   };
-  const remove = () => {
-    if (!confirm(`${orig.name} vom ${fmtShortDate(dayKey)} wirklich löschen?`)) return;
+  const remove = async () => {
+    if (!(await ask(`${orig.name} vom ${fmtShortDate(dayKey)} wirklich löschen?`, { ok: 'Löschen', danger: true }))) return;
     patchDay(dayKey, (day) => ({ workouts: (day.workouts || []).filter((w) => w.id !== id), training: (day.training || []).filter((t) => t.workoutId !== id) }));
     closeSheet();
     toast('Training gelöscht');

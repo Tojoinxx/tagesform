@@ -1,5 +1,5 @@
 import { useS, S, closeSheet, openSheet, saveTraining, toast, loadAllDays } from '../lib/store.js';
-import { exHistory, progressStats, recommend, setupOf, sessionOf, buildSession, isAwaySession, e1rm, workoutLog, priMg, MUSCLE_LABEL, strengthLevel } from '../lib/training.js';
+import { exHistory, progressStats, recommend, setupOf, sessionOf, buildSession, isAwaySession, e1rm, workoutLog, priMg, MUSCLE_LABEL, strengthLevel, sportOf } from '../lib/training.js';
 import { LineChart, dateLbl } from './charts.jsx';
 import { useState, useEffect } from 'preact/hooks';
 import { EXERCISES, SESSIONS } from '../lib/exercises.js';
@@ -427,8 +427,9 @@ export function TodayTrainingTile() {
     title = 'Heute trainiert';
     sub = rec.doneToday ? rec.doneToday.name : '';
   } else if (rec.status === 'game' || rec.status === 'handball') {
-    icon = '🏅';
-    title = rec.status === 'game' ? 'Heute Spiel' : 'Heute Vereinstraining';
+    const sp = sportOf(setupOf());
+    icon = sp.emoji || '🏅';
+    title = rec.status === 'game' ? 'Heute Spiel' : `Heute ${sp.name}`;
     sub = 'Kein Gym nötig';
   } else if (rec.status === 'pregame') {
     icon = '🧘';

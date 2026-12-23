@@ -1,15 +1,15 @@
-import { useState, useEffect } from 'preact/hooks';
+import { useState, useEffect, useRef } from 'preact/hooks';
 import { maybeUpdateTdee } from '../lib/body.js';
 import { dayTargets, gameHint } from '../lib/daytargets.js';
 import { saveProfile, toast } from '../lib/store.js';
 import { useS, getDay, patchDay, openSheet, setS } from '../lib/store.js';
 import { daySums, mealSums, MEALS, targetsOf } from '../lib/nutrition.js';
-import { addDays, fmtDayTitle, fmtShortDate, liters, n0, todayKey, parseKey, n1, isoWeek, weekStart, WD_SHORT } from '../lib/util.js';
+import { addDays, fmtDayTitle, fmtShortDate, liters, n0, todayKey, parseKey, n1, isoWeek, weekStart, WD_SHORT, timeOfDayMeal } from '../lib/util.js';
 import { weekPlan, setupOf, sportOf, isSportEntry, weekSetup, sessionOf, breakOn } from '../lib/training.js';
 import { SESSIONS } from '../lib/exercises.js';
 import { S } from '../lib/store.js';
 import { Ring, Bar } from './common.jsx';
-import { ChevronLeft, ChevronRight, Plus, Minus, GlassWater, Apple, Sparkles, Sunrise, Sun, Moon, Cookie, ChartColumn, HeartPulse, Dumbbell, ChevronDown } from 'lucide-preact';
+import { ChevronLeft, ChevronRight, Plus, Minus, GlassWater, Apple, Sparkles, Sunrise, Sun, Moon, Cookie, ChartColumn, HeartPulse, Dumbbell, ChevronDown, Mic, ScanBarcode } from 'lucide-preact';
 import { nav } from './router.js';
 import { TodayTrainingTile } from './progress.jsx';
 import { FormCheckDue } from './formcheck.jsx';
@@ -198,6 +198,17 @@ export function Today() {
             </span>
           </p>
         )}
+        <div class="quickadd">
+          <button class="btn btn--primary btn--grow" onClick={() => openSheet('add', { dayKey: k, meal: isToday ? timeOfDayMeal() : 'fruehstueck' })}>
+            <Plus size={20} /> Essen eintragen
+          </button>
+          <button class="btn quickadd__i" onClick={() => openSheet('voice', { dayKey: k, meal: null })} aria-label="Essen einsprechen">
+            <Mic size={20} />
+          </button>
+          <button class="btn quickadd__i" onClick={() => openSheet('barcode', { dayKey: k, meal: isToday ? timeOfDayMeal() : 'fruehstueck' })} aria-label="Barcode scannen">
+            <ScanBarcode size={20} />
+          </button>
+        </div>
         <div class="summary__bars">
           <Bar label="Eiweiß" value={sum.p} max={t.p} color="var(--p)" />
           <Bar label="Kohlenhydrate" value={sum.c} max={t.c} color="var(--c)" />
@@ -346,8 +357,18 @@ function WeekStrip({ k, target }) {
   const hasPlan = !!(S.training && S.training.setup);
   const setup = weekSetup(setupOf(), ws);
   const plan = hasPlan ? weekPlan(setup) : [];
+  // Nach links/rechts wischen blättert eine Woche weiter
+  const sw = useRef(null);
+  const onEnd = (e) => {
+    const a = sw.current;
+    sw.current = null;
+    if (!a) return;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - a.x;
+    if (Math.abs(dx) > 50 && Math.abs(dx) > 2 * Math.abs(t.clientY - a.y)) setS({ day: addDays(k, dx < 0 ? 7 : -7) });
+  };
   return (
-    <div class="wk" role="tablist" aria-label="Woche">
+    <div class="wk" role="tablist" aria-label="Woche" key={ws} onTouchStart={(e) => (sw.current = { x: e.touches[0].clientX, y: e.touches[0].clientY })} onTouchEnd={onEnd}>
       {Array.from({ length: 7 }, (_, i) => {
         const key = addDays(ws, i);
         const d = parseKey(key);

@@ -1,6 +1,6 @@
 // Datenschutz & Privatsphäre: Speicherort der Fotos, Sicherheits-Check, wer worauf zugreifen kann, Export & Löschen
 import { useEffect, useState } from 'preact/hooks';
-import { useS, S, toast, exportAll, wipeAll, importAll } from '../lib/store.js';
+import { useS, S, toast, exportAll, wipeAll, importAll, ask } from '../lib/store.js';
 import { picsInCloud, movePics, checkList } from '../lib/checks.js';
 import { Download, Upload, ShieldCheck, ShieldAlert, Shield, Trash2, Lock } from 'lucide-preact';
 import { Spinner } from './common.jsx';
@@ -148,7 +148,7 @@ export function PrivacyCard() {
             try {
               const data = JSON.parse(await f.text());
               const nd = Object.keys(data.days || {}).length;
-              if (!confirm(`Sicherung vom ${String(data.exportedAt || '').slice(0, 10) || '?'} einspielen? ${nd} Tage, Plan und Profil werden übernommen – gleiche Tage hier werden durch die Sicherung ersetzt.`)) return;
+              if (!(await ask(`Sicherung vom ${String(data.exportedAt || '').slice(0, 10) || '?'} einspielen? ${nd} Tage, Plan und Profil werden übernommen – gleiche Tage hier werden durch die Sicherung ersetzt.`, { ok: 'Einspielen' }))) return;
               importAll(data);
               toast(`✓ Sicherung eingespielt (${nd} Tage)`);
             } catch (err) {

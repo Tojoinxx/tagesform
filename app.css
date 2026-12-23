@@ -3773,3 +3773,90 @@ button.streak { border: 0; font: inherit; font-size: 14px; cursor: pointer; }
 /* Live-Zähler im Hinzufügen-Fenster */
 .sofar { display: flex; align-items: center; gap: 6px; font-size: 13.5px; color: var(--ok-ink, #1e7a4c); background: color-mix(in srgb, #1e7a4c 10%, transparent); padding: 8px 12px; border-radius: 10px; margin: 0 0 10px; animation: sofarPulse 0.5s ease-out; }
 @keyframes sofarPulse { 0% { background: color-mix(in srgb, #1e7a4c 35%, transparent); } 100% { background: color-mix(in srgb, #1e7a4c 10%, transparent); } }
+
+/* =====================================================================
+   Bewegung & Bedienung: eine Kurve, kurze Zeiten, nur transform/opacity
+   ===================================================================== */
+:root {
+  --ease: cubic-bezier(0.22, 0.9, 0.3, 1);
+  --spring: cubic-bezier(0.3, 1.45, 0.5, 1);
+  /* Oberkante der schwebenden Tab-Leiste (Leisten darüber richten sich danach) */
+  --tabtop: calc(max(10px, env(safe-area-inset-bottom) - 10px) + 70px);
+}
+.startbar, .livebar, .restbar-timer, .savebar { bottom: calc(var(--tabtop) + 10px); }
+.main { padding-bottom: calc(var(--tabtop) + 24px); }
+
+/* Seitenwechsel: Inhalt gleitet kurz hoch (feste und klebende Leisten bleiben ruhig) */
+.main > .page > :not(.startbar, .restbar-timer, .savebar, .wohead) { animation: pageIn 0.26s var(--ease); }
+@keyframes pageIn { from { opacity: 0; transform: translateY(10px); } }
+
+/* Druckgefühl für alles Antippbare */
+.card.cta, .trtile, .tile, .opt, .chip, .iconbtn, .addbtn, .excard__main, .wk__d, .tab, .setcheck, .stepper__btn, .frow__quick, .energy__btn, .rirpick__o { transition: transform 0.14s var(--ease), background 0.18s, border-color 0.18s, color 0.18s; }
+.card.cta:active, .trtile:active, .opt:active { transform: scale(0.98); }
+.tile:active, .chip:active, .wk__d:active, .energy__btn:active, .rirpick__o:active, .tab:active { transform: scale(0.95); }
+.iconbtn:active, .addbtn:active, .setcheck:active, .stepper__btn:active, .frow__quick:active { transform: scale(0.88); }
+.tab--on svg { animation: tabPop 0.3s var(--spring); }
+@keyframes tabPop { from { transform: translateY(3px) scale(0.86); } }
+
+/* Fenster: von unten herein, nach unten hinaus, am Kopf ziehbar */
+.sheet-wrap { background: rgba(0, 0, 0, calc(0.48 * var(--dim, 1))); }
+.sheet { animation: sheetIn 0.34s var(--ease); transition: transform 0.26s var(--ease); }
+.sheet__head { touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; }
+.sheet__grab { background: color-mix(in srgb, var(--muted) 55%, transparent); }
+@keyframes sheetIn { from { transform: translateY(100%); } }
+.sheet-wrap--swap { animation: none; }
+.sheet-wrap--swap .sheet { animation: sheetSwap 0.22s var(--ease); }
+@keyframes sheetSwap { from { transform: translateY(24px); opacity: 0; } }
+.sheet-wrap--out { pointer-events: none; animation: fadeOut 0.24s ease forwards; }
+.sheet-wrap--out .sheet { animation: sheetOut 0.24s cubic-bezier(0.4, 0, 0.9, 0.6) forwards; }
+.sheet-wrap--out .sheet * { animation: none; }
+@keyframes sheetOut { to { transform: translateY(100%); } }
+@keyframes fadeOut { to { background: transparent; } }
+
+/* Umschalter: Markierung gleitet zur Auswahl */
+.seg { position: relative; }
+.seg__thumb { position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc((100% - 6px - (var(--n) - 1) * 2px) / var(--n)); transform: translateX(calc(var(--i) * (100% + 2px))); border-radius: 10px; background: var(--card); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.16); transition: transform 0.26s var(--ease); }
+.seg__opt { position: relative; z-index: 1; min-width: 0; transition: color 0.2s; }
+.seg__opt--on { background: none; box-shadow: none; }
+
+/* Nachfrage im App-Design */
+.ask-wrap { position: fixed; inset: 0; z-index: 90; display: flex; align-items: flex-end; justify-content: center; padding: 16px 16px calc(env(safe-area-inset-bottom) + 16px); background: rgba(0, 0, 0, 0.5); animation: fade 0.18s ease; }
+.ask { width: 100%; max-width: 440px; display: flex; flex-direction: column; gap: 10px; padding: 22px 18px 18px; border-radius: 24px; background: var(--card); border: 1px solid var(--line); animation: askIn 0.28s var(--ease); }
+.ask h2 { font-size: 20px; line-height: 1.25; text-align: center; text-wrap: balance; }
+.ask p { text-align: center; font-size: 15px; margin: -4px 0 6px; }
+.btn--danger { background: #d13a3f; border-color: #d13a3f; color: #fff; }
+@keyframes askIn { from { transform: translateY(40px); opacity: 0; } }
+@media (min-width: 700px) { .ask-wrap { align-items: center; } }
+
+/* Training: Haken federt, aufklappende Bereiche gleiten auf, fertige Übung klappt zusammen */
+.setcheck--on { animation: checkPop 0.3s var(--spring); }
+@keyframes checkPop { from { transform: scale(0.8); } }
+.rirpick, .setmenu, .swaplist, .fbcard, .wex__adj { animation: unfold 0.22s var(--ease); }
+@keyframes unfold { from { opacity: 0; transform: translateY(-6px); } }
+.wexdone { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 14px; text-align: left; scroll-margin-top: 90px; }
+.main > .page > .wexdone { animation: unfold 0.24s var(--ease); }
+.wexdone__ok { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; flex: none; background: var(--accent); color: var(--accent-ink); }
+.wexdone__txt { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.wexdone__txt b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wexdone__txt small { font-size: 13px; color: var(--muted); }
+.wex { scroll-margin-top: 90px; }
+.wex--done { opacity: 1; }
+.restbar-timer { animation: barIn 0.3s var(--ease); }
+.livebar { animation: barIn 0.3s var(--ease); }
+@keyframes barIn { from { transform: translateY(24px); opacity: 0; } }
+.restbar-timer__t { min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
+.restbar-timer__t small { font-size: 13px; font-weight: 500; opacity: 0.8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Heute: Eintragen direkt unter dem Kalorienring */
+.quickadd { display: flex; gap: 8px; margin-top: 14px; }
+.quickadd__i { width: 52px; padding: 0; flex: none; color: var(--accent); }
+.quickadd .btn { min-height: 48px; }
+.wk { touch-action: pan-y; }
+.chips--fit { display: grid; grid-template-columns: repeat(8, 1fr); }
+.chips--fit .chip { padding: 0; justify-content: center; min-height: 42px; }
+.toast { animation: toastPop 0.28s var(--ease); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+}
+.toast:not(.toast--add) { width: max-content; }
