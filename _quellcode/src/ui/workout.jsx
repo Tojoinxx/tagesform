@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { useS, S, saveActive, clearActive, patchDay, toast, getDay, openSheet, closeSheet, saveTraining, loadAllDays, ask } from '../lib/store.js';
 import { EXERCISES } from '../lib/exercises.js';
+import { closeKeyboard } from '../lib/viewport.js';
 import { Sheet } from './common.jsx';
 import { ExAnim, ExNote } from './exui.jsx';
 import { guideOf } from '../lib/exguide.js';
@@ -210,6 +211,19 @@ export function Workout() {
   const wRef = useRef();
   wRef.current = w; // aktueller Stand für „Rückgängig“ im Hinweis
 
+  // Klappt eine Übung zu, deren Anfang schon weggescrollt war, bliebe man sonst weit unten auf der Seite stehen
+  const folded = useRef(null);
+  useLayoutEffect(() => {
+    const i = folded.current;
+    folded.current = null;
+    if (i == null) return;
+    const el = document.getElementById('wex-' + i);
+    const head = document.querySelector('.wohead');
+    const min = Math.max(0, head ? head.getBoundingClientRect().bottom : 0) + 12;
+    const top = el ? el.getBoundingClientRect().top : min;
+    if (top < min) window.scrollBy(0, top - min);
+  });
+
   // App frisch geöffnet: laufendes Training kommt evtl. erst kurz nach dem Start aus der Datenbank
   useEffect(() => {
     if (!w && s.active) setW(JSON.parse(JSON.stringify(s.active)));
@@ -321,7 +335,11 @@ export function Workout() {
   const toggleDone = (i, j) => {
     const it = w.items[i];
     const st = it.sets[j];
-    if (st.done) return upSet(i, j, { done: false }, true);
+    closeKeyboard();
+    if (st.done) {
+      setOpenEx((o) => ({ ...o, [it.exId + i]: true })); // wird gerade korrigiert → danach nicht zuklappen
+      return upSet(i, j, { done: false }, true);
+    }
     const r = st.r === '' || st.r == null ? repsFor(it, st) : num(st.r);
     const wt = st.w === '' || st.w == null ? it.target.w || 0 : num(st.w);
     // Gewicht in die folgenden, noch offenen Sätze übernehmen
@@ -444,6 +462,7 @@ export function Workout() {
   const closeMenus = () => (setSwapFor(null), setRirOpen(null), setSetMenu(null), setOpenEx({}));
   // Übung für heute entfernen – im Plan bleibt sie, nach dem Training fragt die App nach
   const removeEx = async (i) => {
+    closeKeyboard();
     const old = w.items[i];
     const did = old.sets.filter((x) => x.done).length;
     if (did && !(await ask(`${did === 1 ? 'Ein abgehakter Satz geht' : did + ' abgehakte Sätze gehen'} dabei verloren.`, { title: `${old.name} entfernen?`, ok: 'Entfernen', cancel: 'Behalten', danger: true }))) return;
@@ -569,6 +588,7 @@ export function Workout() {
         const allDone = it.sets.every((x) => x.done);
         const exKey = it.exId + i;
         if (allDone && !openEx[exKey] && !askFb(it, i) && !(rirOpen && rirOpen.i === i) && !(setMenu && setMenu.i === i) && swapFor !== i) {
+          if (document.getElementById('wex-' + i)?.tagName === 'SECTION') folded.current = i;
           const top = Math.max(...it.sets.map((x) => num(x.w) || 0));
           return (
             <button class="card wexdone" key={exKey + '-zu'} id={'wex-' + i} onClick={() => setOpenEx({ ...openEx, [exKey]: true })} aria-label={`${it.name} fertig – zum Bearbeiten öffnen`}>
@@ -587,7 +607,7 @@ export function Workout() {
           );
         }
         return (
-          <section class={'card wex' + (allDone ? ' wex--done' : '') + (it.ss ? ' wex--ss' : '')} key={it.exId + i} id={'wex-' + i}>
+          <section class={'card wex' + (allDone ? ' wex--done' : '') + (it.ss ? ' wex--ss' : '')} key={it.exId + i} id={'wex-' + i} onFocusIn={(e) => allDone && !openEx[exKey] && e.target.tagName === 'INPUT' && setOpenEx({ ...openEx, [exKey]: true })}>
             {it.ss && (
               <div class="wex__ss">
                 Supersatz {it.ss}
@@ -783,6 +803,7 @@ export function Workout() {
                         <button
                           class={'rirpick__o' + (st.rir === v ? ' rirpick__o--on' : '')}
                           onClick={() => {
+                            closeKeyboard();
                             const base = { ...w, items: w.items.map((x, a) => (a !== i ? x : { ...x, sets: x.sets.map((y, b) => (b !== j ? y : { ...y, rir: v })) })) };
                             persist(st.done ? adjustAfter(base, i, j) : base, true);
                             setRirOpen(null);

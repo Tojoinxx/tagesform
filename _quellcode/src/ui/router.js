@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
+import { closeKeyboard } from '../lib/viewport.js';
 
 const parse = () => {
   const h = (location.hash || '#/').slice(1) || '/';
@@ -10,6 +11,7 @@ export function useRoute() {
   const [r, setR] = useState(parse());
   useEffect(() => {
     const on = () => {
+      closeKeyboard();
       setR(parse());
       window.scrollTo(0, 0);
     };
