@@ -1,4 +1,5 @@
 // Globaler Zustand + Datenzugriff (Firebase oder lokal auf dem Gerät)
+import { closeKeyboard } from './viewport.js';
 import { useEffect, useState } from 'preact/hooks';
 import { addDays, todayKey, uid, lsGet, lsSet, weekStart } from './util.js';
 import { daySums } from './nutrition.js';
@@ -47,6 +48,7 @@ export function toast(text, kind = 'ok', action = null, sub = null) {
 }
 export const openSheet = (name, props = {}) => setS({ sheet: { name, props, id: Date.now(), swap: !!S.sheet } });
 export const closeSheet = () => {
+  closeKeyboard();
   if (S.sheet) ghostOut();
   setS({ sheet: null });
 };

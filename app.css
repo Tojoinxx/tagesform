@@ -2144,6 +2144,7 @@ a.btn {
   font-size: 17px;
 }
 .workout {
+  overflow-anchor: none; /* wie auf dem iPhone – die Position hält die App selbst */
   padding-bottom: 70px;
 }
 
